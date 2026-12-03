@@ -155,6 +155,7 @@ const DICT = {
 
     // 横幅 / 提示
     'banner.clean_now': '一键清理',
+    'banner.dismiss': '关闭横幅',
     'toast.load_failed': '读取状态失败',
     'toast.no_pick': '没有选中规则',
     'toast.no_pick_hint': '先用左侧复选框勾选要{what}的规则',
@@ -740,6 +741,7 @@ const DICT = {
 
     // banners / toasts
     'banner.clean_now': 'Clean now',
+    'banner.dismiss': 'Dismiss banner',
     'toast.load_failed': 'Failed to load state',
     'toast.no_pick': 'No rules selected',
     'toast.no_pick_hint': 'Tick the rules you want to {what} using the checkboxes on the left',

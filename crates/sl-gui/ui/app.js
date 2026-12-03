@@ -53,6 +53,11 @@ const HIDDEN_COLS_KEY = 'sublink.hiddenCols';
 const COL_KEYS = ['link', 'auto', 'limit', 'excludes', 'notes'];
 const COL_WIDTHS = { link: 76, auto: 150, limit: 112, excludes: 80, notes: 110 };
 
+// 已关闭的横幅：键 = level + 文本。内容变了（例如新的开机报告）就重新提示；
+// 内容不变时不因刷新/重启反复出现。
+const DISMISSED_BANNERS_KEY = 'sublink.dismissedBanners';
+const DISMISSED_BANNERS_MAX = 100;
+
 const state = {
   snap: null,
   picked: new Set(),
@@ -81,6 +86,8 @@ const state = {
   draft: null,
   // 被隐藏的表格列（localStorage 持久化）。只影响展示，不影响任何后端行为。
   hiddenCols: loadHiddenCols(),
+  // 用户点过 × 的横幅（localStorage 持久化）。
+  dismissedBanners: loadDismissedBanners(),
   // 界面偏好（后端 settings 表持久化）：关闭窗口是否驻留托盘、
   // 应用时是否允许合并到已有目标目录。缺省值 = 安全的那一侧。
   uiSettings: { close_to_tray: true, allow_merge: false },
@@ -113,6 +120,35 @@ function saveHiddenCols() {
   try {
     localStorage.setItem(HIDDEN_COLS_KEY, JSON.stringify(Array.from(state.hiddenCols)));
   } catch (e) { /* 隐私模式 / 配额满：退化为本次会话生效 */ }
+}
+
+// ---------------------------------------------------------------------------
+// 横幅关闭状态（localStorage；只影响前端展示）
+// ---------------------------------------------------------------------------
+
+function loadDismissedBanners() {
+  try {
+    const raw = localStorage.getItem(DISMISSED_BANNERS_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return new Set();
+    return new Set(arr.filter(function (k) { return typeof k === 'string'; }));
+  } catch (e) {
+    return new Set();
+  }
+}
+
+function saveDismissedBanners() {
+  try {
+    // 只保留最近一批，避免 localStorage 无限增长。
+    const arr = Array.from(state.dismissedBanners).slice(-DISMISSED_BANNERS_MAX);
+    localStorage.setItem(DISMISSED_BANNERS_KEY, JSON.stringify(arr));
+  } catch (e) { /* 隐私模式 / 配额满：退化为本次会话生效 */ }
+}
+
+/** 横幅的稳定键：级别 + 文本。文本里带时间/数量，新问题自然换键、重新出现。 */
+function bannerKey(b) {
+  return (b.level || '') + '|' + (b.text || '');
 }
 
 /** 同步 table.rules 的 class、最小宽度和「更多」菜单里的勾选态。 */
@@ -253,6 +289,8 @@ function renderBanners() {
   const host = $('banners');
   host.textContent = '';
   (state.snap.banners || []).forEach(function (b) {
+    const key = bannerKey(b);
+    if (state.dismissedBanners.has(key)) return;
     const d = document.createElement('div');
     d.className = 'banner ' + b.level;
     const dot = document.createElement('span');
@@ -261,13 +299,28 @@ function renderBanners() {
     txt.textContent = b.text;
     d.appendChild(dot);
     d.appendChild(txt);
+    const controls = document.createElement('div');
+    controls.className = 'banner-controls';
     if (b.action === 'sweep') {
       const btn = document.createElement('button');
       btn.className = 'banner-action';
       btn.textContent = t('banner.clean_now');
       btn.addEventListener('click', openBatchCleanDialog);
-      d.appendChild(btn);
+      controls.appendChild(btn);
     }
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'banner-close';
+    close.textContent = '×';
+    close.title = t('banner.dismiss');
+    close.setAttribute('aria-label', t('banner.dismiss'));
+    close.addEventListener('click', function () {
+      state.dismissedBanners.add(key);
+      saveDismissedBanners();
+      d.remove();
+    });
+    controls.appendChild(close);
+    d.appendChild(controls);
     host.appendChild(d);
   });
 }

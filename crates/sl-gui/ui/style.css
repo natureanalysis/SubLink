@@ -59,8 +59,14 @@ input, select { font-family: inherit; font-size: 13px; }
   font-size: 12.5px;
 }
 .banner .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.banner-action {
+.banner-controls {
   margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.banner-action {
   flex: none;
   padding: 3px 12px;
   border-radius: 6px;
@@ -71,6 +77,25 @@ input, select { font-family: inherit; font-size: 13px; }
   cursor: pointer;
 }
 .banner-action:hover { background: rgba(0, 0, 0, .06); }
+.banner-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: .65;
+}
+.banner-close:hover { opacity: 1; background: rgba(0, 0, 0, .08); }
+.banner-close:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; opacity: 1; }
 .banner.info { background: #eef4ff; color: #1e3a8a; }
 .banner.info .dot { background: var(--brand); }
 .banner.warn { background: var(--warn-bg); color: #92400e; }
