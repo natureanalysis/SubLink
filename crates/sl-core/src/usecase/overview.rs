@@ -41,6 +41,7 @@ pub fn snapshot(store: &Store) -> SlResult<UiSnapshot> {
             level: "warn",
             text: tf("banner.boot_problem", &[("at", &at), ("summary", &summary)]),
             action: None,
+            actions: Vec::new(),
         });
     }
 
@@ -53,22 +54,14 @@ pub fn snapshot(store: &Store) -> SlResult<UiSnapshot> {
             level: "warn",
             text: t("banner.no_roots").into(),
             action: None,
+            actions: Vec::new(),
         });
     } else if roots_ready == 0 {
         banners.push(Banner {
             level: "error",
             text: t("banner.all_roots_down").into(),
             action: None,
-        });
-    }
-    if stats.needs_attention > 0 {
-        banners.push(Banner {
-            level: "warn",
-            text: tf(
-                "banner.needs_attention",
-                &[("n", &stats.needs_attention.to_string())],
-            ),
-            action: None,
+            actions: Vec::new(),
         });
     }
     if !open_ops.is_empty() {
@@ -76,6 +69,7 @@ pub fn snapshot(store: &Store) -> SlResult<UiSnapshot> {
             level: "error",
             text: tf("banner.open_ops", &[("n", &open_ops.len().to_string())]),
             action: None,
+            actions: Vec::new(),
         });
     }
     for r in roots.iter().filter(|r| r.state != "ready") {
@@ -90,40 +84,65 @@ pub fn snapshot(store: &Store) -> SlResult<UiSnapshot> {
                 ],
             ),
             action: None,
+            actions: Vec::new(),
         });
     }
 
-    // RAM 盘水位：写满会导致软件写缓存直接失败，必须顶在概览上（只读，事件归 water_poll）。
-    for w in super::water::water_levels(store)? {
+    // 健康摘要：规则异常 + RAM 盘水位合成一条，避免顶部堆两条大色块。
+    // 动作也合并：规则异常给「查看待处理」，水位异常给「一键清理」。
+    let water = super::water::water_levels(store)?;
+    let mut health_parts: Vec<String> = Vec::new();
+    let mut health_level = "warn";
+    if stats.needs_attention > 0 {
+        health_parts.push(tf(
+            "banner.health_attention",
+            &[("n", &stats.needs_attention.to_string())],
+        ));
+    }
+    let mut has_disk_issue = false;
+    for w in &water {
         match w.level.as_str() {
-            "critical" => banners.push(Banner {
-                level: "error",
-                text: tf(
-                    "banner.disk_critical",
+            "critical" => {
+                has_disk_issue = true;
+                health_level = "error";
+                health_parts.push(tf(
+                    "banner.health_disk_critical",
                     &[
                         ("label", &w.label),
-                        ("path", &w.path),
                         ("pct", &format!("{:.1}", w.used_pct)),
                         ("free", &w.free_text),
                     ],
-                ),
-                action: Some("sweep".into()),
-            }),
-            "warn" => banners.push(Banner {
-                level: "warn",
-                text: tf(
-                    "banner.disk_warn",
+                ));
+            }
+            "warn" => {
+                has_disk_issue = true;
+                health_parts.push(tf(
+                    "banner.health_disk_warn",
                     &[
                         ("label", &w.label),
-                        ("path", &w.path),
                         ("pct", &format!("{:.1}", w.used_pct)),
                         ("free", &w.free_text),
                     ],
-                ),
-                action: Some("sweep".into()),
-            }),
+                ));
+            }
             _ => {}
         }
+    }
+    if !health_parts.is_empty() {
+        let mut actions = Vec::new();
+        if stats.needs_attention > 0 {
+            actions.push("attention".to_string());
+        }
+        if has_disk_issue {
+            actions.push("sweep".to_string());
+        }
+        banners.push(Banner {
+            level: health_level,
+            text: health_parts.join(" · "),
+            // 保留单动作字段给旧前端：有水位时仍是一键清理。
+            action: if has_disk_issue { Some("sweep".into()) } else { None },
+            actions,
+        });
     }
 
     Ok(UiSnapshot {

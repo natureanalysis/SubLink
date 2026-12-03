@@ -1102,6 +1102,7 @@ fn snapshot_banners_warn_on_high_water_level() {
 }
 
 #[test]
+
 fn water_critical_runs_preauthorized_auto_clean() {
     let env = setup("waterauto");
     // 规则 A（配了预授权 empty）与规则 B（未授权）用不同源目录。

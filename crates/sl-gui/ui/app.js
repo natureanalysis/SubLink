@@ -69,7 +69,7 @@ const state = {
   focusId: null,
   // showHidden：把被隐藏的条目也显示出来（默认关）。隐藏态由后端存在 settings 里
   // （见 usecase::rules::KEY_HIDDEN_RULES），所以这里只是个"要不要看"的开关。
-  filters: { q: '', category: '', onlyEnabled: false, onlyAttention: false, showHidden: false },
+  filters: { q: '', category: '', onlyEnabled: false, onlyAttention: false, showHidden: false, badge: '' },
   busy: false,
   drag: null,
   // 表头点击排序：key=null 表示用后端返回顺序（category, sort_order, id）。
@@ -107,12 +107,15 @@ function categoryLabel(c) {
 function loadHiddenCols() {
   try {
     const raw = localStorage.getItem(HIDDEN_COLS_KEY);
-    if (!raw) return new Set();
+    if (!raw) {
+      // 默认收起低频列：1440 宽的笔记本也能一屏放下核心列，需要时在「更多 → 显示列」打开。
+      return new Set(['limit', 'excludes', 'notes']);
+    }
     const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return new Set();
+    if (!Array.isArray(arr)) return new Set(['limit', 'excludes', 'notes']);
     return new Set(arr.filter(function (k) { return COL_KEYS.indexOf(k) >= 0; }));
   } catch (e) {
-    return new Set();
+    return new Set(['limit', 'excludes', 'notes']);
   }
 }
 
@@ -155,7 +158,7 @@ function bannerKey(b) {
 function applyColumnVisibility() {
   const table = document.querySelector('table.rules');
   if (!table) return;
-  let min = 1560;
+  let min = 1510;
   COL_KEYS.forEach(function (key) {
     const hidden = state.hiddenCols.has(key);
     table.classList.toggle('hide-col-' + key, hidden);
@@ -165,6 +168,29 @@ function applyColumnVisibility() {
   document.querySelectorAll('#more-menu input[data-col]').forEach(function (cb) {
     cb.checked = !state.hiddenCols.has(cb.dataset.col);
   });
+}
+
+/** 路径列只显示首尾，中间省略；完整路径放 title，避免一行路径换三行把行高撑爆。 */
+function middleEllipsis(text, max) {
+  const s = String(text === null || text === undefined ? '' : text);
+  if (s.length <= max) return s;
+  const keep = Math.max(4, Math.floor((max - 1) / 2));
+  return s.slice(0, keep) + '…' + s.slice(-keep);
+}
+
+/** 状态徽标统一用「色点 + 短标签」，不依赖各系统字体里的 emoji。 */
+function badgeShort(badge) {
+  if (badge === '✅') return t('badge.short_ok');
+  if (badge === '⚠️') return t('badge.short_warn');
+  if (badge === '❌') return t('badge.short_plain');
+  if (badge === '🚫') return t('badge.short_foreign');
+  return badge || '?';
+}
+
+/** 横幅动作：优先读多动作数组，旧后端只有单个 action。 */
+function bannerActions(b) {
+  if (Array.isArray(b.actions) && b.actions.length) return b.actions;
+  return b.action ? [b.action] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -296,18 +322,32 @@ function renderBanners() {
     const dot = document.createElement('span');
     dot.className = 'dot';
     const txt = document.createElement('span');
+    txt.className = 'banner-text';
     txt.textContent = b.text;
+    txt.title = b.text;
     d.appendChild(dot);
     d.appendChild(txt);
     const controls = document.createElement('div');
     controls.className = 'banner-controls';
-    if (b.action === 'sweep') {
+    bannerActions(b).forEach(function (action) {
       const btn = document.createElement('button');
       btn.className = 'banner-action';
-      btn.textContent = t('banner.clean_now');
-      btn.addEventListener('click', openBatchCleanDialog);
+      if (action === 'sweep') {
+        btn.textContent = t('banner.clean_now');
+        btn.addEventListener('click', openBatchCleanDialog);
+      } else if (action === 'attention') {
+        btn.textContent = t('banner.view_attention');
+        btn.addEventListener('click', function () {
+          state.filters.onlyAttention = true;
+          const cb = $('only-attention');
+          if (cb) cb.checked = true;
+          renderRows();
+        });
+      } else {
+        return;
+      }
       controls.appendChild(btn);
-    }
+    });
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'banner-close';
@@ -333,35 +373,76 @@ function renderHeader() {
     sub = t('header.no_root');
   } else {
     const first = ready[0] || roots[0];
-    const mark = first.state === 'ready'
-      ? t('header.root_ready')
-      : tf('header.root_unavailable', { msg: first.message });
-    sub = tf('header.root_prefix', { path: first.path, mark: mark });
-    if (ready.length && first.message && first.state === 'ready') sub += ' · ' + first.message;
+    // 就绪时 `first.message` 已经带「就绪，可用空间 …」，直接用完整 message，
+    // 不再拼一次 mark —— 否则会出现“目标根 R: 就绪 · 就绪，可用空间 3.7 GB”。
+    if (first.state === 'ready' && first.message) {
+      sub = tf('header.root_path', { path: first.path }) + ' · ' + first.message;
+    } else {
+      const mark = first.state === 'ready'
+        ? t('header.root_ready')
+        : tf('header.root_unavailable', { msg: first.message });
+      sub = tf('header.root_prefix', { path: first.path, mark: mark });
+    }
     if (roots.length > 1) sub += tf('header.roots_more', { n: roots.length });
   }
   $('root-summary').textContent = sub;
 
+  // 统计徽章：数字按状态拆成可点击的筛选入口（再点一次取消）。
   const s = state.snap.stats;
-  $('stat-summary').textContent =
-    tf('stat.summary', { total: s.total, enabled: s.enabled, ok: s.ok, warn: s.warn, plain: s.plain }) +
-    (s.other ? ' ❔ ' + s.other : '');
+  const host = $('stat-summary');
+  host.textContent = '';
+  const summary = document.createElement('span');
+  summary.className = 'stat-text';
+  summary.textContent = tf('stat.summary', { total: s.total, enabled: s.enabled });
+  host.appendChild(summary);
+  [
+    ['✅', s.ok, 'ok'],
+    ['⚠️', s.warn, 'warn'],
+    ['❌', s.plain, 'plain'],
+  ].forEach(function (item) {
+    const badge = item[0];
+    const count = item[1];
+    const tone = item[2];
+    const seg = document.createElement('button');
+    seg.type = 'button';
+    seg.className = 'stat-seg' + (state.filters.badge === tone ? ' active' : '');
+    seg.title = t('stat.filter_tip');
+    const dot = document.createElement('span');
+    dot.className = 'stat-dot ' + tone;
+    const num = document.createElement('span');
+    num.textContent = String(count);
+    seg.appendChild(dot);
+    seg.appendChild(num);
+    seg.addEventListener('click', function () {
+      state.filters.badge = state.filters.badge === tone ? '' : tone;
+      renderHeader();
+      renderRows();
+    });
+    host.appendChild(seg);
+  });
+  if (s.other) {
+    const other = document.createElement('span');
+    other.className = 'stat-text';
+    other.textContent = ' · ? ' + s.other;
+    host.appendChild(other);
+  }
 }
 
 function renderFilterOptions() {
+  // 每次都重建：切语言后 option 文案必须跟着变（此前只在首次创建，中文界面里
+  // 一直残留 “All categories”）。
   const sel = $('filter-category');
-  if (sel.options.length === 0) {
-    const all = document.createElement('option');
-    all.value = '';
-    all.textContent = t('filter.all_categories');
-    sel.appendChild(all);
-    (state.snap.categories || []).forEach(function (c) {
-      const o = document.createElement('option');
-      o.value = c;
-      o.textContent = categoryLabel(c);
-      sel.appendChild(o);
-    });
-  }
+  sel.textContent = '';
+  const all = document.createElement('option');
+  all.value = '';
+  all.textContent = t('filter.all_categories');
+  sel.appendChild(all);
+  (state.snap.categories || []).forEach(function (c) {
+    const o = document.createElement('option');
+    o.value = c;
+    o.textContent = categoryLabel(c);
+    sel.appendChild(o);
+  });
   sel.value = state.filters.category;
 }
 
@@ -542,7 +623,7 @@ function toggleSidebar() {
     const stored = localStorage.getItem(SIDEBAR_KEY);
     if (stored !== null) collapsed = stored === '1';
   } catch (e) { /* 忽略 */ }
-  if (collapsed === null) collapsed = window.innerWidth < 820;
+  if (collapsed === null) collapsed = window.innerWidth < 1380;
   if (collapsed) sb.classList.add('collapsed');
   syncSidebarToggle();
   sb.addEventListener('click', function (ev) {
@@ -559,6 +640,10 @@ function matchesFilters(r) {
   if (f.category && r.category !== f.category) return false;
   if (f.onlyEnabled && !r.want_enabled) return false;
   if (f.onlyAttention && !r.needs_attention) return false;
+  if (f.badge) {
+    const want = { ok: '✅', warn: '⚠️', plain: '❌' }[f.badge];
+    if (want && r.badge !== want) return false;
+  }
   const q = f.q.trim().toLowerCase();
   if (q) {
     const hay = (r.name + ' ' + r.source + ' ' + r.source_template + ' ' + r.target + ' ' + r.target_subpath).toLowerCase();
@@ -599,7 +684,7 @@ function tplKey(tpl) { return String(tpl || '').toLowerCase(); }
  *  生效时直接不展示模板，免得用户以为它们是规则。 */
 function visibleTemplates() {
   const f = state.filters;
-  if (f.onlyEnabled || f.onlyAttention) return [];
+  if (f.onlyEnabled || f.onlyAttention || f.badge) return [];
   const used = new Set((state.snap.rules || []).map(function (r) { return tplKey(r.source_template); }));
   const q = f.q.trim().toLowerCase();
   return (state.presets || []).filter(function (p) {
@@ -714,7 +799,11 @@ function renderSortIndicators() {
   document.querySelectorAll('th[data-sort]').forEach(function (th) {
     const old = th.querySelector('.sort-ind');
     if (old) old.remove();
-    if (th.dataset.sort !== state.sort.key) return;
+    if (th.dataset.sort !== state.sort.key) {
+      th.setAttribute('aria-sort', 'none');
+      return;
+    }
+    th.setAttribute('aria-sort', state.sort.dir === 'desc' ? 'descending' : 'ascending');
     const ind = document.createElement('span');
     ind.className = 'sort-ind';
     ind.textContent = state.sort.dir === 'desc' ? ' ↓' : ' ↑';
@@ -722,18 +811,33 @@ function renderSortIndicators() {
   });
 }
 
-/** 让筛选区与表头两处「全选」复选框与当前勾选状态保持一致。 */
+/** 让表头「全选」复选框与当前勾选状态保持一致。 */
 function syncSelectAll(rows) {
   const total = rows.length;
   let picked = 0;
   rows.forEach(function (r) { if (state.picked.has(r.id)) picked++; });
   const checked = total > 0 && picked === total;
   const indeterminate = picked > 0 && picked < total;
-  [$('sel-all'), $('sel-all-head')].forEach(function (cb) {
-    if (!cb) return;
-    cb.checked = checked;
-    cb.indeterminate = indeterminate;
-  });
+  const cb = $('sel-all-head');
+  if (!cb) return;
+  cb.checked = checked;
+  cb.indeterminate = indeterminate;
+}
+
+/** 批量操作条只在有勾选时出现：没勾选时把「开启 / 删除」这些按钮藏起来，减少误触。 */
+function updateBulkBar() {
+  const n = totalPicked();
+  const bar = $('bulk-bar');
+  if (bar) bar.classList.toggle('hidden', n === 0);
+  const badge = $('picked-badge');
+  if (badge) badge.textContent = n ? tf('toolbar.picked', { n: n }) : '';
+}
+
+/** 清空当前勾选（规则 + 未添加的模板）。 */
+function clearPicks() {
+  state.picked.clear();
+  state.pickedTpl.clear();
+  renderRows();
 }
 
 function renderRows() {
@@ -758,6 +862,7 @@ function renderRows() {
     (totalPicked() ? tf('filter.summary_picked', { n: totalPicked() }) : '') +
     (hiddenTotal ? tf('filter.summary_hidden', { n: hiddenTotal }) : '');
   syncSelectAll(rows);
+  updateBulkBar();
 
   const empty = $('empty');
   if (!rows.length && !tpls.length && !state.draft) {
@@ -814,20 +919,26 @@ function renderRows() {
     tdCheck.appendChild(cb);
     tr.appendChild(tdCheck);
 
-    // 状态徽标：只给图标，完整状态文字放 title（需要的细节在「名称」下方与悬停提示里）。
+    // 状态徽标：统一成「色点 + 短标签」，完整状态文字放 title。
     const tdBadge = document.createElement('td');
     const badge = document.createElement('span');
     badge.className = 'badge ' + badgeClass(r.badge);
-    badge.textContent = r.badge || '❔';
+    const badgeDot = document.createElement('span');
+    badgeDot.className = 'badge-dot';
+    const badgeText = document.createElement('span');
+    badgeText.textContent = badgeShort(r.badge);
+    badge.appendChild(badgeDot);
+    badge.appendChild(badgeText);
     badge.title = r.label;
     tdBadge.appendChild(badge);
     tr.appendChild(tdBadge);
 
-    // 名称 + 需要处理的原因
+    // 名称 + 需要处理的原因（单行截断，完整原因放 title；避免长文案把行高撑到三四行）
     const tdName = editTd('name', 'cell-name-wrap');
     const nm = document.createElement('div');
     nm.className = 'cell-name';
     nm.textContent = r.name;
+    nm.title = r.name;
     if (r.hidden) {
       const tag = document.createElement('span');
       tag.className = 'hidden-tag';
@@ -840,11 +951,13 @@ function renderRows() {
       const note = document.createElement('div');
       note.className = 'row-note err';
       note.textContent = r.label;
+      note.title = r.label;
       tdName.appendChild(note);
     } else if (r.warnings && r.warnings.length) {
       const note = document.createElement('div');
       note.className = 'row-note';
       note.textContent = r.warnings[0];
+      note.title = r.warnings[0];
       tdName.appendChild(note);
     }
 
@@ -877,12 +990,12 @@ function renderRows() {
       tdLink.textContent = r.link_type === 'symlink_dir' ? t('badge.symlink') : t('badge.junction');
     }
 
-    // 源路径
+    // 源路径（中间省略，完整路径放 title，避免一行路径换三行）
     const tdSrc = editTd('source', 'cell-source');
     const src = document.createElement('div');
     src.className = 'cell-path';
-    src.textContent = r.source;
-    src.title = r.source_template;
+    src.textContent = middleEllipsis(r.source, 42);
+    src.title = r.source_template || r.source;
     tdSrc.appendChild(src);
 
     // 目标
@@ -893,16 +1006,17 @@ function renderRows() {
       tgt.textContent = '—';
       tgt.title = t('inline.folder_hint');
     } else {
-      tgt.textContent = r.target;
+      tgt.textContent = middleEllipsis(r.target, 40);
+      tgt.title = r.target;
     }
     tdTgt.appendChild(tgt);
 
-    // 占用空间（MB）：只有点过「空间统计」才有数，未统计时给占位符。
+    // 占用空间：只有点过「空间统计」才有数，单位自适应 B/KB/MB/GB。
     const tdUsage = document.createElement('td');
     tdUsage.className = 'cell-usage';
     const usageEntry = state.diskUsage ? state.diskUsage[r.id] : null;
     if (usageEntry) {
-      tdUsage.textContent = (usageEntry.bytes / 1048576).toFixed(1);
+      tdUsage.textContent = humanBytes(usageEntry.bytes);
       tdUsage.title = tf('row.usage_title', { size: usageEntry.bytes_text, files: usageEntry.files });
     } else {
       tdUsage.className += ' none';
@@ -911,7 +1025,7 @@ function renderRows() {
     }
     tr.appendChild(tdUsage);
 
-    // 旗标：期望开启 + 开机重建合并成一列，单击即切换并保存。
+    // 启用 + 开机重建合并成一列，单击即切换并保存。
     const tdFlags = document.createElement('td');
     tdFlags.className = 'cell-flags';
     const flags = document.createElement('div');
@@ -920,6 +1034,8 @@ function renderRows() {
     on.className = 'toggle clickable ' + (r.want_enabled ? 'on' : 'off');
     on.textContent = r.want_enabled ? '●' : '○';
     on.title = r.want_enabled ? t('row.expect_on') : t('row.expect_off');
+    on.setAttribute('role', 'button');
+    on.setAttribute('aria-label', t('table.enabled'));
     on.dataset.act = 'toggle-flag';
     on.dataset.id = String(r.id);
     on.dataset.flag = 'want_enabled';
@@ -928,6 +1044,8 @@ function renderRows() {
     bt.className = 'toggle clickable ' + (r.rebuild_on_boot ? 'on' : 'off');
     bt.textContent = r.rebuild_on_boot ? '⟳' : '·';
     bt.title = r.rebuild_on_boot ? t('row.rebuild_on') : t('row.rebuild_off');
+    bt.setAttribute('role', 'button');
+    bt.setAttribute('aria-label', t('table.boot'));
     bt.dataset.act = 'toggle-flag';
     bt.dataset.id = String(r.id);
     bt.dataset.flag = 'rebuild_on_boot';
@@ -964,24 +1082,32 @@ function renderRows() {
     tdNotes.textContent = r.notes || '—';
     if (!r.notes) tdNotes.classList.add('none');
 
-    // 行内操作（编辑已并入单元格，这里只保留执行动作）
+    // 行内操作：只保留一个主操作 + 「更多」菜单；其余动作（恢复 / 重链 / 检测占用 /
+    // 编辑 / 复制 / 显示 / 开关 / 隐藏 / 删除）都在右键菜单里，避免一行排三四个按钮。
     const tdAct = document.createElement('td');
     const wrap = document.createElement('div');
     wrap.className = 'row-actions';
-    [
-      { act: 'apply', label: t('row.act.apply'), primary: true, when: r.badge !== '✅' },
-      { act: 'restore', label: t('row.act.restore'), when: r.badge === '✅' || r.badge === '⚠️' },
-      { act: 'relink', label: t('row.act.relink'), when: r.badge === '⚠️' || r.badge === '❌' },
-      { act: 'clean', label: t('row.act.clean'), when: true },
-    ].forEach(function (b) {
-      if (!b.when) return;
-      const btn = document.createElement('button');
-      btn.className = 'mini' + (b.primary ? ' primary' : '');
-      btn.textContent = b.label;
-      btn.dataset.act = b.act;
-      btn.dataset.id = String(r.id);
-      wrap.appendChild(btn);
+    const primaryAct = r.badge === '✅' ? 'clean' : (r.badge === '⚠️' ? 'relink' : 'apply');
+    const primaryLabel = primaryAct === 'clean'
+      ? t('row.act.clean')
+      : (primaryAct === 'relink' ? t('row.act.relink') : t('row.act.apply'));
+    const primaryBtn = document.createElement('button');
+    primaryBtn.className = 'mini primary';
+    primaryBtn.textContent = primaryLabel;
+    primaryBtn.dataset.act = primaryAct;
+    primaryBtn.dataset.id = String(r.id);
+    wrap.appendChild(primaryBtn);
+    const moreBtn = document.createElement('button');
+    moreBtn.className = 'mini row-more';
+    moreBtn.type = 'button';
+    moreBtn.textContent = '…';
+    moreBtn.title = t('row.more');
+    moreBtn.setAttribute('aria-label', t('row.more'));
+    moreBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      openRowMenuAt(tr, moreBtn);
     });
+    wrap.appendChild(moreBtn);
     tdAct.appendChild(wrap);
     tr.appendChild(tdAct);
 
@@ -1134,8 +1260,11 @@ function templateRow(p) {
 
 /** 需要"等用户选一个"的弹窗（✕ / Esc 也会 resolve 成 cancel，避免 Promise 悬挂）。 */
 let modalResolver = null;
+/** 打开弹窗前的焦点：关闭后还回去，键盘用户不会丢掉上下文。 */
+let lastModalFocus = null;
 
 function openModal(opts) {
+  lastModalFocus = document.activeElement;
   $('modal-title').textContent = opts.title;
   const body = $('modal-body');
   body.textContent = '';
@@ -1155,14 +1284,21 @@ function openModal(opts) {
     foot.appendChild(b);
   });
   $('modal').classList.remove('hidden');
+  $('modal').setAttribute('aria-hidden', 'false');
+  const close = $('modal-close');
+  if (close) close.focus();
 }
 
 function closeModal() {
   $('modal').classList.add('hidden');
-  $('modal-body').textContent = '';
-  const r = modalResolver;
+  $('modal').setAttribute('aria-hidden', 'true');
+  $('modal-body').textContent = '';  const r = modalResolver;
   modalResolver = null;
   if (r) r('cancel');
+  if (lastModalFocus && lastModalFocus.focus) {
+    try { lastModalFocus.focus(); } catch (e) { /* 元素已卸载 */ }
+  }
+  lastModalFocus = null;
 }
 
 function askChoice(opts) {
@@ -1887,9 +2023,22 @@ function logRow(time, kind, msg, level) {
   return row;
 }
 
+/** 设置页分区：标题 + 卡片容器。分区标题让长弹窗有可扫读的层级。 */
+function settingsSection(body, titleKey) {
+  const sec = document.createElement('section');
+  sec.className = 'settings-section';
+  const h = document.createElement('div');
+  h.className = 'settings-section-title';
+  h.textContent = t(titleKey);
+  sec.appendChild(h);
+  body.appendChild(sec);
+  return sec;
+}
+
 async function openSettings() {
   const snap = state.snap;
   const body = document.createElement('div');
+  const general = settingsSection(body, 'settings.section_general');
 
   const info = document.createElement('div');
   info.className = 'field';
@@ -1903,10 +2052,11 @@ async function openSettings() {
     d.textContent = tf('settings.kv', { k: kv[0], v: kv[1] });
     info.appendChild(d);
   });
-  body.appendChild(info);
+  general.appendChild(info);
 
   // ---- 开机自启（M3）----
-  await appendAutostartSection(body, snap);
+  await appendAutostartSection(settingsSection(body, 'settings.section_autostart'), snap);
+
 
   // ---- 关闭窗口行为 ----
   // 托盘常驻是水位巡检 / 预授权自动清理"无人值守"的前提：窗口关掉后前端
@@ -1945,7 +2095,7 @@ async function openSettings() {
   closeHint.className = 'hint';
   closeHint.textContent = t('settings.close_hint');
   closeField.appendChild(closeHint);
-  body.appendChild(closeField);
+  general.appendChild(closeField);
 
   // ---- 应用时合并到已有目标目录 ----
   // 目标目录已经有内容时，普通应用会直接中止（"目标目录已有内容"）——
@@ -1979,7 +2129,7 @@ async function openSettings() {
   mergeHint.className = 'hint';
   mergeHint.textContent = t('settings.merge_hint');
   mergeField.appendChild(mergeHint);
-  body.appendChild(mergeField);
+  general.appendChild(mergeField);
 
   // ---- 定时（低峰期）自动清理 ----
   // 例行维护：每天到点把所有配了预授权策略（auto_clean_policy）的规则清一遍，
@@ -2021,8 +2171,9 @@ async function openSettings() {
   schedHint.className = 'hint';
   schedHint.textContent = t('settings.sched_hint');
   schedField.appendChild(schedHint);
-  body.appendChild(schedField);
+  settingsSection(body, 'settings.section_clean').appendChild(schedField);
 
+  const rootSection = settingsSection(body, 'settings.section_roots');
   const rootField = document.createElement('div');
   rootField.className = 'field';
   const rootLabel = document.createElement('label');
@@ -2060,7 +2211,7 @@ async function openSettings() {
   });
   if (!snap.roots || !snap.roots.length) rootList.textContent = t('settings.no_root');
   rootField.appendChild(rootList);
-  body.appendChild(rootField);
+  rootSection.appendChild(rootField);
 
   const addField = document.createElement('div');
   addField.className = 'field';
@@ -2107,7 +2258,7 @@ async function openSettings() {
   addHint.className = 'hint';
   addHint.textContent = t('settings.add_hint');
   addField.appendChild(addHint);
-  body.appendChild(addField);
+  rootSection.appendChild(addField);
 
   openModal({
     title: t('settings.title'),
@@ -2137,189 +2288,166 @@ function mkSmallBtn(label, onClick, kind) {
 }
 
 /** 设置页里的「开机自启」区块。 */
-async function appendAutostartSection(body, snap) {
+async function appendAutostartSection(section, snap) {
   let auto = null;
   try {
     auto = await invoke('autostart_status');
   } catch (e) {
     auto = null;
   }
-
-  const field = document.createElement('div');
-  field.className = 'field';
-  const label = document.createElement('label');
-  label.textContent = t('auto.label');
-  field.appendChild(label);
-
-  const box = document.createElement('div');
-  box.className = 'log-list';
-  const row = document.createElement('div');
-  row.className = 'log-item';
-  const kind = document.createElement('div');
-  kind.className = 'log-kind';
-  kind.textContent = !auto ? t('auto.unknown') : auto.registered ? t('auto.enabled') : t('auto.disabled');
-  const msg = document.createElement('div');
-  msg.className = 'log-msg';
-  msg.textContent = auto ? auto.message : t('auto.read_failed');
-  row.appendChild(kind);
-  row.appendChild(msg);
-  box.appendChild(row);
-
-  // 第二个任务：最高权限，只重建 C:\Windows 这类受保护源
-  if (auto) {
-    const erow = document.createElement('div');
-    erow.className = 'log-item';
-    const ekind = document.createElement('div');
-    ekind.className = 'log-kind';
-    ekind.textContent = auto.elevated_registered ? t('auto.elev_enabled') : t('auto.elev_disabled');
-    const emsg = document.createElement('div');
-    emsg.className = 'log-msg';
-    emsg.textContent = auto.elevated_message || t('auto.elev_hint');
-    erow.appendChild(ekind);
-    erow.appendChild(emsg);
-    box.appendChild(erow);
-
-    // 第三个任务：系统启动时（SYSTEM 身份），只在登录前重建系统设置模式规则的目录
-    const srow = document.createElement('div');
-    srow.className = 'log-item';
-    const skind = document.createElement('div');
-    skind.className = 'log-kind';
-    skind.textContent = auto.startup_registered ? t('auto.startup_enabled') : t('auto.startup_disabled');
-    const sms = document.createElement('div');
-    sms.className = 'log-msg';
-    sms.textContent = auto.startup_message || t('auto.startup_hint');
-    srow.appendChild(skind);
-    srow.appendChild(sms);
-    box.appendChild(srow);
-  }
-  field.appendChild(box);
-
-  const actions = document.createElement('div');
-  actions.className = 'detail-actions';
-  actions.appendChild(
-    mkSmallBtn(t('auto.enable'), async function () {
-      try {
-        const cmd = await invoke('autostart_enable');
-        toast(t('auto.enabled_toast'), cmd, 'ok');
-        closeModal();
-        await openSettings();
-      } catch (e) {
-        toast(t('auto.enable_failed'), e.message, 'error');
-      }
-    }, 'primary')
-  );
-  actions.appendChild(
-    mkSmallBtn(t('auto.disable'), async function () {
-      try {
-        const msg2 = await invoke('autostart_disable');
-        toast(t('auto.disabled_toast'), msg2, 'ok');
-        closeModal();
-        await openSettings();
-      } catch (e) {
-        toast(t('auto.disable_failed'), e.message, 'error');
-      }
-    })
-  );
-  actions.appendChild(
-    mkSmallBtn(t('auto.run_now'), async function () {
-      try {
-        const msg2 = await invoke('autostart_run_now');
-        toast(t('auto.triggered'), msg2, 'ok');
-        setTimeout(function () { refresh(true); }, 3000);
-      } catch (e) {
-        toast(t('auto.trigger_failed'), e.message, 'error');
-      }
-    })
-  );
-  field.appendChild(actions);
-
-  if (auto) {
-    const elevActions = document.createElement('div');
-    elevActions.className = 'detail-actions';
-    if (auto.elevated_registered) {
-      elevActions.appendChild(
-        mkSmallBtn(t('auto.elev_disable'), async function () {
-          try {
-            const msg2 = await invoke('autostart_elevated_disable');
-            toast(t('auto.elev_disabled_toast'), msg2, 'ok');
-            closeModal();
-            await openSettings();
-          } catch (e) {
-            toast(t('auto.elev_disable_failed'), e.message, 'error');
-          }
-        })
-      );
-    } else {
-      elevActions.appendChild(
-        mkSmallBtn(t('auto.elev_enable'), async function () {
-          try {
-            const msg2 = await invoke('autostart_elevated_enable');
-            toast(t('auto.elev_enabled_toast'), msg2, 'ok');
-            closeModal();
-            await openSettings();
-          } catch (e) {
-            toast(t('auto.elev_enable_failed'), e.message, 'error');
-          }
-        })
-      );
-    }
-    field.appendChild(elevActions);
-
-    // 系统启动时任务（SYSTEM 身份）：登录前把系统设置模式规则的目标目录建出来
-    const startupActions = document.createElement('div');
-    startupActions.className = 'detail-actions';
-    if (auto.startup_registered) {
-      startupActions.appendChild(
-        mkSmallBtn(t('auto.startup_disable'), async function () {
-          try {
-            const msg2 = await invoke('autostart_startup_disable');
-            toast(t('auto.startup_disabled_toast'), msg2, 'ok');
-            closeModal();
-            await openSettings();
-          } catch (e) {
-            toast(t('auto.startup_disable_failed'), e.message, 'error');
-          }
-        })
-      );
-    } else {
-      startupActions.appendChild(
-        mkSmallBtn(t('auto.startup_enable'), async function () {
-          try {
-            const msg2 = await invoke('autostart_startup_enable');
-            toast(t('auto.startup_enabled_toast'), msg2, 'ok');
-            closeModal();
-            await openSettings();
-          } catch (e) {
-            toast(t('auto.startup_enable_failed'), e.message, 'error');
-          }
-        })
-      );
-    }
-    field.appendChild(startupActions);
+  if (!auto) {
+    const err = document.createElement('div');
+    err.className = 'hint err';
+    err.textContent = t('auto.read_failed');
+    section.appendChild(err);
+    return;
   }
 
-  const hint = document.createElement('div');
-  hint.className = 'hint';
-  if (auto) {
-    const parts = [
-      tf('auto.p1', { name: auto.task_name }),
-      tf('auto.p2', { cmd: (auto.command || auto.recommended_exe + ' boot-rebuild') }),
-      tf('auto.p3', { id: auto.elevated ? t('auto.admin') : t('auto.normal') }),
-      tf('auto.p5', { name: auto.elevated_task_name }),
-      tf('auto.p6', { name: auto.startup_task_name }),
-    ];
-    if (auto.extra_args) {
-      parts.push(tf('auto.p4', { args: auto.extra_args }));
+  /** 注册 / 取消任务会改变状态，成功后整体重开设置页，让三张卡片同步刷新。 */
+  async function reloadAfter(fn, okTitle, failTitle) {
+    try {
+      const msg = await fn();
+      toast(okTitle, msg, 'ok');
+      closeModal();
+      await openSettings();
+    } catch (e) {
+      toast(failTitle, e.message, 'error');
     }
-    if (auto.needs_update) {
-      parts.push(t('auto.needs_update'));
-    }
-    hint.textContent = parts.join(' ');
-  } else {
-    hint.textContent = '';
   }
-  field.appendChild(hint);
-  body.appendChild(field);
+
+  function actionBtn(label, kind, fn) {
+    return mkSmallBtn(label, fn, kind);
+  }
+
+  /** 单个任务卡片：状态点 + 名称 + 状态 + 说明 + 折叠命令 + 操作按钮。 */
+  function taskCard(opts) {
+    const card = document.createElement('div');
+    card.className = 'task-card ' + (opts.on ? 'on' : 'off');
+    const head = document.createElement('div');
+    head.className = 'task-head';
+    const dot = document.createElement('span');
+    dot.className = 'task-dot ' + (opts.on ? 'on' : 'off');
+    const name = document.createElement('span');
+    name.className = 'task-name';
+    name.textContent = opts.title;
+    const state = document.createElement('span');
+    state.className = 'task-state ' + (opts.on ? 'on' : 'off');
+    state.textContent = opts.on ? t('auto.state_on') : t('auto.state_off');
+    if (opts.stateTitle) state.title = opts.stateTitle;
+    head.appendChild(dot);
+    head.appendChild(name);
+    head.appendChild(state);
+    card.appendChild(head);
+
+    const desc = document.createElement('div');
+    desc.className = 'task-desc';
+    desc.textContent = opts.desc;
+    card.appendChild(desc);
+
+    if (opts.cmd) {
+      const cmd = document.createElement('div');
+      cmd.className = 'task-cmd';
+      cmd.textContent = opts.cmd;
+      cmd.title = opts.cmd;
+      card.appendChild(cmd);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'task-actions';
+    (opts.actions || []).forEach(function (a) { actions.appendChild(a); });
+    card.appendChild(actions);
+    return card;
+  }
+
+  const list = document.createElement('div');
+  list.className = 'task-list';
+
+  list.appendChild(taskCard({
+    title: t('auto.task_normal'),
+    on: auto.registered,
+    desc: t('auto.desc_normal'),
+    stateTitle: auto.message,
+    cmd: auto.command,
+    actions: [
+      actionBtn(
+        auto.registered ? t('auto.disable') : t('auto.enable'),
+        auto.registered ? '' : 'primary',
+        auto.registered
+          ? function () { return reloadAfter(function () { return invoke('autostart_disable'); }, t('auto.disabled_toast'), t('auto.disable_failed')); }
+          : function () { return reloadAfter(function () { return invoke('autostart_enable'); }, t('auto.enabled_toast'), t('auto.enable_failed')); }
+      ),
+      actionBtn(t('auto.run_now'), '', async function () {
+        try {
+          const msg = await invoke('autostart_run_now');
+          toast(t('auto.triggered'), msg, 'ok');
+          setTimeout(function () { refresh(true); }, 3000);
+        } catch (e) {
+          toast(t('auto.trigger_failed'), e.message, 'error');
+        }
+      }),
+    ],
+  }));
+
+  list.appendChild(taskCard({
+    title: t('auto.task_elevated'),
+    on: auto.elevated_registered,
+    desc: t('auto.desc_elevated'),
+    stateTitle: auto.elevated_message,
+    cmd: auto.elevated_command,
+    actions: [
+      actionBtn(
+        auto.elevated_registered ? t('auto.elev_disable') : t('auto.elev_enable'),
+        auto.elevated_registered ? '' : 'primary',
+        auto.elevated_registered
+          ? function () { return reloadAfter(function () { return invoke('autostart_elevated_disable'); }, t('auto.elev_disabled_toast'), t('auto.elev_disable_failed')); }
+          : function () { return reloadAfter(function () { return invoke('autostart_elevated_enable'); }, t('auto.elev_enabled_toast'), t('auto.elev_enable_failed')); }
+      ),
+    ],
+  }));
+
+  list.appendChild(taskCard({
+    title: t('auto.task_startup'),
+    on: auto.startup_registered,
+    desc: t('auto.desc_startup'),
+    stateTitle: auto.startup_message,
+    cmd: auto.startup_command,
+    actions: [
+      actionBtn(
+        auto.startup_registered ? t('auto.startup_disable') : t('auto.startup_enable'),
+        auto.startup_registered ? '' : 'primary',
+        auto.startup_registered
+          ? function () { return reloadAfter(function () { return invoke('autostart_startup_disable'); }, t('auto.startup_disabled_toast'), t('auto.startup_disable_failed')); }
+          : function () { return reloadAfter(function () { return invoke('autostart_startup_enable'); }, t('auto.startup_enabled_toast'), t('auto.startup_enable_failed')); }
+      ),
+    ],
+  }));
+  section.appendChild(list);
+
+  if (auto.needs_update) {
+    const warn = document.createElement('div');
+    warn.className = 'hint warn';
+    warn.textContent = t('auto.needs_update');
+    section.appendChild(warn);
+  }
+
+  const details = document.createElement('details');
+  details.className = 'task-help';
+  const summary = document.createElement('summary');
+  summary.textContent = t('auto.details');
+  const text = document.createElement('div');
+  text.className = 'hint';
+  const parts = [
+    tf('auto.p1', { name: auto.task_name }),
+    tf('auto.p2', { cmd: (auto.command || auto.recommended_exe + ' boot-rebuild') }),
+    tf('auto.p3', { id: auto.elevated ? t('auto.admin') : t('auto.normal') }),
+    tf('auto.p5', { name: auto.elevated_task_name }),
+    tf('auto.p6', { name: auto.startup_task_name }),
+  ];
+  if (auto.extra_args) parts.push(tf('auto.p4', { args: auto.extra_args }));
+  text.textContent = parts.join(' ');
+  details.appendChild(summary);
+  details.appendChild(text);
+  section.appendChild(details);
 }
 
 function mkPickButton(label, onClick) {
@@ -3974,6 +4102,12 @@ function openRowMenu(ev, tr) {
   m.style.top = Math.min(Math.max(pad, ev.clientY), maxY) + 'px';
 }
 
+/** 行内「…」按钮：菜单贴在按钮下方（与右键菜单是同一个组件）。 */
+function openRowMenuAt(tr, anchor) {
+  const r = anchor.getBoundingClientRect();
+  openRowMenu({ clientX: r.left, clientY: r.bottom + 4 }, tr);
+}
+
 function buildRuleMenu(m, ids) {
   const single = ids.length === 1;
   const rules = ids.map(function (id) {
@@ -4153,6 +4287,7 @@ document.addEventListener('click', async function (ev) {
   if (closest('#more-menu') && !closest('.menu-check')) hideMoreMenu();
   if (el.id === 'btn-refresh') await refresh(true);
   else if (el.id === 'btn-add') startDraftRule();
+  else if (el.id === 'btn-clear-pick') clearPicks();
   else if (el.id === 'btn-apply') { if (requireAnyPick(t('pick.apply'))) await applyPickedAll(); }
   else if (el.id === 'btn-restore') { if (requirePicked(t('pick.restore'))) await runRestore(pickedIds()); }
   else if (el.id === 'btn-categorize') {
@@ -4259,6 +4394,23 @@ document.addEventListener('keydown', function (ev) {
       state.focusId = null;
       renderSidebar();
       renderRows();
+    }
+  }
+  // 弹窗内的 Tab 焦点循环：键盘用户不会把焦点跑丢到遮罩后面的页面上。
+  if (ev.key === 'Tab' && !$('modal').classList.contains('hidden')) {
+    const focusables = Array.prototype.filter.call(
+      $('modal').querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'),
+      function (el) { return !el.disabled && el.offsetParent !== null; }
+    );
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
     }
   }
   if ((ev.ctrlKey || ev.metaKey) && ev.key === 'r') {
@@ -4563,8 +4715,12 @@ function createMockBackend() {
       rules: rules.map(function (r) { const c = Object.assign({}, r); delete c._state; return c; }),
       stats: stats(),
       banners: [
-        { level: 'warn', text: tf('mock.banner.attention', { n: stats().needs_attention }) },
-        { level: 'error', text: tf('mock.banner.disk_critical', { label: 'RAMDisk 4G', path: 'R:', pct: '96.4', free: '147.5 MB' }), action: 'sweep' },
+        {
+          level: 'error',
+          text: tf('mock.banner.health', { n: stats().needs_attention, label: 'RAMDisk 4G', pct: '96.4', free: '147.5 MB' }),
+          action: 'sweep',
+          actions: ['attention', 'sweep'],
+        },
       ],
       open_ops: [],
       undo: mockUndoView(),

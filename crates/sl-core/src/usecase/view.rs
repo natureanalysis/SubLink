@@ -140,6 +140,9 @@ pub struct Banner {
     /// 可选动作标识（前端据此渲按钮）：`sweep` = 一键清理。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+    /// 一条横幅可以带多个动作（例如「健康摘要」同时给「查看待处理」与「一键清理」）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
