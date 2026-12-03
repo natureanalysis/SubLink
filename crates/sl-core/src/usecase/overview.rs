@@ -263,9 +263,18 @@ pub fn recent_ops(store: &Store, limit: i64) -> SlResult<Vec<Operation>> {
 ///
 /// 普通任务与高权限任务各写一份报告，这里把两份合起来看：
 /// 任何一份有问题都要提示，不能因为另一份正常就把它盖掉。
+///
+/// 例外：手动/CLI 的**全量重建**（`scope = all`）一次覆盖所有分工范围。
+/// 它比全量重建更早的分工报告只是上一轮的历史快照（例如高权限任务还没重跑，
+/// 昨天留下的"真实目录"告警其实早已处理），继续拼接会让顶部横幅永远清不掉。
 pub fn last_boot_problem(store: &Store) -> Option<(String, String)> {
-    let mut at_parts: Vec<String> = Vec::new();
-    let mut summary_parts: Vec<String> = Vec::new();
+    struct Parsed {
+        key: &'static str,
+        at: Option<String>,
+        report: BootReport,
+    }
+
+    let mut reports: Vec<Parsed> = Vec::new();
     for (report_key, at_key) in [
         ("last_boot_report", "last_boot_at"),
         ("last_boot_report_elevated", "last_boot_at_elevated"),
@@ -276,15 +285,42 @@ pub fn last_boot_problem(store: &Store) -> Option<(String, String)> {
         let Ok(report) = serde_json::from_str::<BootReport>(&json) else {
             continue;
         };
-        if !report.has_problem() {
-            continue;
-        }
-        if let Some(at) = store.get_setting(at_key).ok().flatten() {
-            if !at.is_empty() {
-                at_parts.push(at);
+        let at = store
+            .get_setting(at_key)
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty());
+        reports.push(Parsed {
+            key: report_key,
+            at,
+            report,
+        });
+    }
+
+    // 只有"全量重建"且时间上确实晚于某份分工报告时，才由它代表那份报告的状态。
+    // 时间格式固定为 `YYYY-MM-DD HH:MM:SS`，可以直接按字符串比较。
+    let full_scope_at = reports
+        .iter()
+        .find(|r| r.key == "last_boot_report" && r.report.scope == "all")
+        .and_then(|r| r.at.clone());
+
+    let mut at_parts: Vec<String> = Vec::new();
+    let mut summary_parts: Vec<String> = Vec::new();
+    for parsed in &reports {
+        if parsed.key != "last_boot_report" {
+            if let (Some(full_at), Some(report_at)) = (&full_scope_at, &parsed.at) {
+                if full_at >= report_at {
+                    continue;
+                }
             }
         }
-        summary_parts.push(report.one_line());
+        if !parsed.report.has_problem() {
+            continue;
+        }
+        if let Some(at) = &parsed.at {
+            at_parts.push(at.clone());
+        }
+        summary_parts.push(parsed.report.one_line());
     }
     if summary_parts.is_empty() {
         return None;
@@ -372,6 +408,97 @@ mod tests {
         assert!(
             views[0].setting_options.is_empty(),
             "源路径没人指向时不应有可行组合"
+        );
+    }
+
+    // -----------------------------------------------------------------
+    // 顶部横幅：旧的分工报告不能被全量重建覆盖后还一直提示
+    // -----------------------------------------------------------------
+
+    fn boot_report(scope: &str, warning: Option<&str>) -> crate::boot::BootReport {
+        crate::boot::BootReport {
+            scope: scope.into(),
+            warnings: warning.into_iter().map(str::to_string).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn put_report(store: &Store, report_key: &str, at_key: &str, report: &crate::boot::BootReport, at: &str) {
+        store
+            .set_setting(report_key, &serde_json::to_string(report).unwrap())
+            .unwrap();
+        store.set_setting(at_key, at).unwrap();
+    }
+
+    /// 全量重建（scope=all）成功 = 所有分工范围都已按当前状态重建过一遍。
+    /// 更早的高权限报告只是历史快照，不能再把顶部横幅顶起来。
+    #[test]
+    fn full_rebuild_supersedes_older_scoped_reports() {
+        let store = store_with_root();
+        put_report(
+            &store,
+            "last_boot_report_elevated",
+            "last_boot_at_elevated",
+            &boot_report("elevated_only", Some("旧告警")),
+            "2026-11-06 16:07:51",
+        );
+        put_report(
+            &store,
+            "last_boot_report",
+            "last_boot_at",
+            &boot_report("all", None),
+            "2026-12-04 01:22:39",
+        );
+        assert!(
+            super::last_boot_problem(&store).is_none(),
+            "全量重建之后旧的高权限告警不该继续挂在横幅上"
+        );
+    }
+
+    /// 普通登录任务只覆盖普通源，不能拿它去盖掉高权限任务的历史告警。
+    #[test]
+    fn ordinary_login_report_does_not_hide_elevated_problem() {
+        let store = store_with_root();
+        put_report(
+            &store,
+            "last_boot_report_elevated",
+            "last_boot_at_elevated",
+            &boot_report("elevated_only", Some("旧告警")),
+            "2026-11-06 16:07:51",
+        );
+        put_report(
+            &store,
+            "last_boot_report",
+            "last_boot_at",
+            &boot_report("non_elevated_only", None),
+            "2026-12-04 01:22:39",
+        );
+        let got = super::last_boot_problem(&store)
+            .expect("普通任务不覆盖受保护源，高权限告警必须保留");
+        assert_eq!(got.0, "2026-11-06 16:07:51");
+    }
+
+    /// 全量重建之后高权限任务又跑了一轮并发现新问题：新报告必须重新上横幅。
+    #[test]
+    fn newer_elevated_problem_survives_older_full_rebuild() {
+        let store = store_with_root();
+        put_report(
+            &store,
+            "last_boot_report",
+            "last_boot_at",
+            &boot_report("all", None),
+            "2026-12-01 10:00:00",
+        );
+        put_report(
+            &store,
+            "last_boot_report_elevated",
+            "last_boot_at_elevated",
+            &boot_report("elevated_only", Some("新告警")),
+            "2026-12-03 10:00:00",
+        );
+        assert!(
+            super::last_boot_problem(&store).is_some(),
+            "比全量重建更新的高权限告警必须显示"
         );
     }
 }

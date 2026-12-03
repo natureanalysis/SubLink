@@ -42,6 +42,12 @@ pub struct RootOutcome {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BootReport {
+    /// 产生这份报告的分工范围（`all` / `elevated_only` / `non_elevated_only` / `setting_only`）。
+    ///
+    /// 老版本落库的报告没有这个字段，反序列化时按空串处理（等同于"范围未知"），
+    /// 界面继续按旧逻辑展示，不会被误判成全量报告。
+    #[serde(default)]
+    pub scope: String,
     pub roots: Vec<RootOutcome>,
     pub rules_total: usize,
     /// 新建出来的目标目录数（开机守护的核心产出）。
@@ -144,6 +150,16 @@ impl BootScope {
             _ => ("last_boot_report", "last_boot_at"),
         }
     }
+
+    /// 写进报告 JSON 的范围标记。界面据此判断一份报告有没有覆盖其它分工范围。
+    fn report_scope(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::ElevatedOnly => "elevated_only",
+            Self::NonElevatedOnly => "non_elevated_only",
+            Self::SettingOnly => "setting_only",
+        }
+    }
 }
 
 /// 执行一次开机重建。
@@ -154,7 +170,10 @@ pub fn run_boot_rebuild(store: &Store) -> SlResult<BootReport> {
 /// 按权限分工执行开机重建。
 pub fn run_boot_rebuild_scoped(store: &Store, scope: BootScope) -> SlResult<BootReport> {
     let started = Instant::now();
-    let mut report = BootReport::default();
+    let mut report = BootReport {
+        scope: scope.report_scope().to_string(),
+        ..Default::default()
+    };
 
     // 高权限任务在非管理员上下文里跑（用户不在 Administrators 组）时，
     // 受保护目录的链接一个也建不出来 —— 提前说清楚，别让用户去猜。
@@ -710,12 +729,15 @@ mod tests {
 
         let non_elevated = run_boot_rebuild_scoped(&env.store, BootScope::NonElevatedOnly).unwrap();
         assert_eq!(non_elevated.rules_total, 1, "普通任务只管普通源");
+        assert_eq!(non_elevated.scope, "non_elevated_only");
 
         let elevated = run_boot_rebuild_scoped(&env.store, BootScope::ElevatedOnly).unwrap();
         assert_eq!(elevated.rules_total, 1, "高权限任务只管受保护源");
+        assert_eq!(elevated.scope, "elevated_only");
 
         let all = run_boot_rebuild_scoped(&env.store, BootScope::All).unwrap();
         assert_eq!(all.rules_total, 2);
+        assert_eq!(all.scope, "all");
 
         // 两份报告写不同的键，界面才能同时看到
         assert!(env.store.get_setting("last_boot_report").unwrap().is_some());
