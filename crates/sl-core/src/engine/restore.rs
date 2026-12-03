@@ -18,6 +18,7 @@ use super::resolve::{dir_has_content, resolve, rule_link_type};
 /// 恢复一条规则：拆掉链接，把 RAM 盘里的内容搬回原位。
 ///
 /// 「系统设置模式」的规则改回环境变量，由 [`super::setting::restore_setting_rule`] 处理。
+/// 「受管文件夹模式」没有链接/设置可恢复，直接返回幂等结果。
 pub fn restore_rule(
     store: &Store,
     rule: &Rule,
@@ -28,6 +29,23 @@ pub fn restore_rule(
         return super::setting::restore_setting_rule(store, rule, opts, sink);
     }
     let started = Instant::now();
+    if super::resolve::is_folder_mode(rule) {
+        let r = resolve(store, rule)?;
+        let has_content = dir_has_content(&r.source);
+        store.set_rule_state(
+            rule.id,
+            if has_content { "folder_ok" } else { "folder_empty" },
+            None,
+        )?;
+        return Ok(outcome(
+            rule,
+            "already_plain",
+            t("folder.no_restore").into(),
+            None,
+            started,
+            opts.dry_run,
+        ));
+    }
     let r = resolve(store, rule)?;
     let lt = rule_link_type(rule)?;
     crate::safety::preflight_pair(&r.source, &r.target)?;
@@ -77,6 +95,10 @@ pub fn restore_rule(
         // 同理：链接模式不会产生这个状态（它只在 setting 模式的体检里出现）。
         LinkState::ConfigInvalid { reason } => {
             return Err(SlError::Other(tf("restore.config_invalid", &[("reason", reason)])));
+        }
+        // 「受管文件夹模式」在上面已经提前返回；走到这里说明分流逻辑坏了。
+        LinkState::ManagedFolder { .. } => {
+            return Err(SlError::Other(t("restore.unexpected_folder_state").into()));
         }
     }
 
@@ -201,6 +223,16 @@ pub fn relink_rule(store: &Store, rule: &Rule) -> SlResult<Outcome> {
         return super::setting::relink_setting_rule(store, rule);
     }
     let started = Instant::now();
+    if super::resolve::is_folder_mode(rule) {
+        return Ok(outcome(
+            rule,
+            "already_ok",
+            t("folder.no_relink").into(),
+            None,
+            started,
+            false,
+        ));
+    }
     let r = resolve(store, rule)?;
     let lt = rule_link_type(rule)?;
     let state = detect_link(&r.source, Some(&r.target));
@@ -287,6 +319,9 @@ pub fn relink_rule(store: &Store, rule: &Rule) -> SlResult<Outcome> {
 /// 旧目标里的内容不会被删除：`remove_dir_link` 只删链接条目，绝不递归。
 /// 建链失败会自动把旧链接恢复回去，避免源路径留下一个空洞。
 pub fn retarget_rule_link(store: &Store, rule: &Rule) -> SlResult<Option<Outcome>> {
+    if super::resolve::is_folder_mode(rule) || super::resolve::is_setting_mode(rule) {
+        return Ok(None);
+    }
     let started = Instant::now();
     let r = resolve(store, rule)?;
     let lt = rule_link_type(rule)?;

@@ -230,8 +230,11 @@ rules
   rules list [--enabled] [--category cat] [--search term] [--json]
   rules add <name> <source template> <target subpath> [--root id] [--category cat]
             [--link-type junction|symlink_dir] [--enable] [--no-boot] [--notes note]
-            [--redirect-mode link|setting]          link = junction at the source (default)
+            [--redirect-mode link|setting|folder]   link = junction at the source (default)
                                                   setting = rewrite env vars, no link
+                                                  folder = register an existing folder as a
+                                                  cleanup target (no link, no move, no system
+                                                  setting; omit the target subpath)
             [--env-vars TEMP,TMP]                  vars to rewrite in setting mode
                                                   (TEMP / TMP / LOCALAPPDATA)
             [--env-scope user|machine]             user = HKCU (no elevation)
@@ -339,6 +342,22 @@ therefore:
 The CLI's `--redirect-mode setting` is not filtered this way (it is an explicit switch
 for scripts), but saving a rule is validated the same way: a source path that does not
 match the variable's current value is rejected with an explanation.
+
+## Folder-only rules (cleanup targets)
+
+Some folders do not need (and are not suitable for) redirection — they only need to be
+cleaned. A typical case is a system TEMP already pointed at a RAM-disk folder through
+system settings: SubLink only needs to empty it. Register such a target with
+`--redirect-mode folder`; the second path argument is the folder itself:
+
+```powershell
+sublink rules add "System TEMP" "R:\Temp" --redirect-mode folder `
+  --auto-clean older:86400 --auto-clean-limit 2048
+```
+
+Such a rule **creates no link, moves no data and changes no system setting**; it only
+participates in manual cleaning, scheduled cleaning, and auto-clean triggered by the
+per-folder capacity limit.
 
 ---
 

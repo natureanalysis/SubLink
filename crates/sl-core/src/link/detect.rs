@@ -102,6 +102,11 @@ pub enum LinkState {
     SettingAppliedEmpty { target: PathBuf },
     /// 环境变量指向别处（被手工改过），或压根没设置。
     SettingMismatch { current: Option<String> },
+    // ---- 受管文件夹模式（`redirect_mode = 'folder'`）----
+    //
+    // 这个模式没有链接、也不改系统设置：登记的路径本身就是受管文件夹。
+    /// 受管文件夹状态（`has_content` = 目录存在且有内容）。
+    ManagedFolder { path: PathBuf, has_content: bool },
     /// 规则配置有问题，无法判断状态（例如变量名已不在白名单里）。
     ///
     /// 单独一种状态而不是让错误冒泡：一条**存量**规则里写了后来被移出白名单的
@@ -125,6 +130,8 @@ impl LinkState {
             LinkState::SettingApplied { .. } => "✅",
             LinkState::SettingAppliedEmpty { .. } => "⚠️",
             LinkState::SettingMismatch { .. } => "❌",
+            LinkState::ManagedFolder { has_content: true, .. } => "✅",
+            LinkState::ManagedFolder { .. } => "⚠️",
             LinkState::ConfigInvalid { .. } => "❌",
             _ => "❔",
         }
@@ -176,6 +183,14 @@ impl LinkState {
                 Some(c) => tf("link.state.setting_mismatch", &[("current", c)]),
                 None => t("link.state.setting_missing").into(),
             },
+            LinkState::ManagedFolder { path, has_content } => {
+                let key = if *has_content {
+                    "link.state.folder_ok"
+                } else {
+                    "link.state.folder_empty"
+                };
+                tf(key, &[("path", &path.display().to_string())])
+            }
             LinkState::ConfigInvalid { reason } => tf("link.state.config_invalid", &[("reason", reason)]),
         }
     }
@@ -208,6 +223,7 @@ impl LinkState {
             LinkState::LinkOk { target, .. } | LinkState::LinkBroken { target, .. } => Some(target),
             LinkState::SettingApplied { target, .. }
             | LinkState::SettingAppliedEmpty { target, .. } => Some(target),
+            LinkState::ManagedFolder { path, .. } => Some(path),
             _ => None,
         }
     }

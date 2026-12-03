@@ -78,7 +78,8 @@ pub(super) fn outcome(
 /// 应用一条规则：把源目录变成指向 RAM 盘的链接。
 ///
 /// 「系统设置模式」的规则不走这条路径 —— 它改的是注册表里的环境变量，
-/// 由 [`super::setting::apply_setting_rule`] 处理。
+/// 由 [`super::setting::apply_setting_rule`] 处理；「受管文件夹模式」没有
+/// 任何可执行动作，直接返回幂等结果。
 pub fn apply_rule(
     store: &Store,
     rule: &Rule,
@@ -89,6 +90,23 @@ pub fn apply_rule(
         return super::setting::apply_setting_rule(store, rule, opts, sink);
     }
     let started = Instant::now();
+    if super::resolve::is_folder_mode(rule) {
+        let r = resolve(store, rule)?;
+        let has_content = dir_has_content(&r.source);
+        store.set_rule_state(
+            rule.id,
+            if has_content { "folder_ok" } else { "folder_empty" },
+            None,
+        )?;
+        return Ok(outcome(
+            rule,
+            "already_ok",
+            t("folder.no_apply").into(),
+            None,
+            started,
+            opts.dry_run,
+        ));
+    }
     let r = resolve(store, rule)?;
     validate_ready(&r)?;
     let lt = rule_link_type(rule)?;
@@ -245,6 +263,10 @@ pub fn apply_rule(
         // 同理：链接模式不会产生这个状态（它只在 setting 模式的体检里出现）。
         LinkState::ConfigInvalid { reason } => {
             return Err(SlError::Other(tf("apply.config_invalid", &[("reason", reason)])));
+        }
+        // 「受管文件夹模式」在上面已经提前返回；走到这里说明分流逻辑坏了。
+        LinkState::ManagedFolder { .. } => {
+            return Err(SlError::Other(t("apply.unexpected_folder_state").into()));
         }
     }
 

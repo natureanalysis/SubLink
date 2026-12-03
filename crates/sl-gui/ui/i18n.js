@@ -129,10 +129,14 @@ const DICT = {
     'badge.junction': '联接',
     'badge.symlink': '符号链接',
     'badge.setting': '系统设置',
+    'badge.folder': '文件夹',
 
-    // 重定向方式（链接 / 系统设置）
+    // 重定向方式（链接 / 系统设置 / 文件夹）
     'inline.mode_link': '链接（在源路径建联接）',
     'inline.mode_setting': '系统设置（改环境变量）',
+    'inline.mode_folder': '文件夹（仅清理，不建链接）',
+    'inline.folder_hint': '文件夹模式只登记一个已有文件夹作为清理目标：不搬数据、不建链接、不改系统设置。',
+    'inline.folder_path_ph': '输入目标文件夹路径，如 R:\\Temp',
     'inline.setting_available': '可用：源路径正是 TEMP / TMP 当前指向的目录',
     'inline.setting_unavailable': '不可用：源路径不是 TEMP / TMP 当前指向的目录，这个模式落不了地',
     'sysenv.scope.user': '用户级（HKCU）',
@@ -221,6 +225,8 @@ const DICT = {
     'mock.state.setting_ok': '系统设置已生效：{target}',
     'mock.state.setting_ok_empty': '系统设置已生效，目标为空：{target}',
     'mock.state.setting_mismatch': '系统设置未生效（变量未指向目标）',
+    'mock.state.folder_ok': '受管文件夹：{path}',
+    'mock.state.folder_empty': '受管文件夹：{path}（不存在或为空）',
     'mock.state.plain_dir': '未链接（真实目录）',
     'mock.water_msg': '已用 {pct}%，剩余 {free}',
     'mock.root_ready': '就绪，可用空间 {free}',
@@ -708,10 +714,14 @@ const DICT = {
     'badge.junction': 'junction',
     'badge.symlink': 'symlink',
     'badge.setting': 'system setting',
+    'badge.folder': 'folder',
 
-    // redirect mode (link / system setting)
+    // redirect mode (link / system setting / folder)
     'inline.mode_link': 'Link (build a junction at the source)',
     'inline.mode_setting': 'System setting (rewrite env vars)',
+    'inline.mode_folder': 'Folder (cleanup only, no link)',
+    'inline.folder_hint': 'Folder mode registers an existing folder as a cleanup target only: no data moves, no links, no system setting changes.',
+    'inline.folder_path_ph': 'Target folder path, e.g. R:\\Temp',
     'inline.setting_available': 'Available: the source path is exactly where TEMP / TMP point',
     'inline.setting_unavailable': 'Unavailable: the source path is not where TEMP / TMP point, so this mode cannot work',
     'sysenv.scope.user': 'User (HKCU)',
@@ -799,6 +809,8 @@ const DICT = {
     'mock.state.setting_ok': 'System setting applied: {target}',
     'mock.state.setting_ok_empty': 'System setting applied, target empty: {target}',
     'mock.state.setting_mismatch': 'System setting not applied (variable does not point at the target)',
+    'mock.state.folder_ok': 'Managed folder: {path}',
+    'mock.state.folder_empty': 'Managed folder: {path} (missing or empty)',
     'mock.state.plain_dir': 'Not linked (real directory)',
     'mock.water_msg': '{pct}% used, {free} free',
     'mock.root_ready': 'Ready, free space {free}',

@@ -46,7 +46,7 @@ pub struct RuleView {
     pub target_root_id: i64,
     pub target_subpath: String,
     pub link_type: String,
-    /// 重定向方式：`link` / `setting`。
+    /// 重定向方式：`link` / `setting` / `folder`。
     pub redirect_mode: String,
     /// 「系统设置模式」下要改的环境变量名。
     pub env_vars: Vec<String>,
@@ -168,7 +168,7 @@ pub struct RuleForm {
     pub target_root_id: i64,
     pub target_subpath: String,
     pub link_type: String,
-    /// 重定向方式：`link`（建 Junction）/ `setting`（改系统设置）。
+    /// 重定向方式：`link`（建 Junction）/ `setting`（改系统设置）/ `folder`（仅清理）。
     #[serde(default = "default_redirect_mode")]
     pub redirect_mode: String,
     /// 「系统设置模式」下要改的环境变量名（如 `["TEMP","TMP"]`）。
@@ -300,7 +300,8 @@ pub struct PresetDef {
     /// RAM 盘下的默认子路径（可被用户改写）。
     pub target_subpath: String,
     pub note: Option<String>,
-    /// 重定向方式：`link`（默认，建 Junction）/ `setting`（直接改环境变量）。
+    /// 重定向方式：`link`（默认，建 Junction）/ `setting`（直接改环境变量）/
+    /// `folder`（只登记一个已有文件夹作为清理目标，不建链接）。
     #[serde(default = "default_redirect_mode")]
     pub redirect_mode: String,
     /// `setting` 模式要改的环境变量名。
@@ -322,7 +323,7 @@ pub struct PresetView {
     pub source: String,
     /// 本机是否真的存在这个目录 —— 不存在的说明软件没装，直接不返回给前端。
     pub exists: bool,
-    /// 重定向方式：`link` / `setting`。
+    /// 重定向方式：`link` / `setting` / `folder`。
     pub redirect_mode: String,
     /// `setting` 模式要改的环境变量名。
     pub env_vars: Vec<String>,

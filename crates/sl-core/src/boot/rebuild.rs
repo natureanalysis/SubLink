@@ -222,6 +222,10 @@ pub fn run_boot_rebuild_scoped(store: &Store, scope: BootScope) -> SlResult<Boot
     // ---- 2. 收集待处理规则，按目标层级从浅到深排序 ----
     let mut pending: Vec<(Rule, Root)> = Vec::new();
     for rule in store.rules_for_boot()? {
+        // 「文件夹模式」只登记一个清理目标，没有需要开机重建的链接或环境变量。
+        if engine::is_folder_mode(&rule) {
+            continue;
+        }
         // 先按权限分工过滤：不属于本任务的规则，**连告警都不该由本任务发** ——
         // 否则两条登录任务对同一条规则各报一遍，界面上就成了"重复计数"。
         // 判定用 `boot_requires_elevation`：它只问"开机重建这一步要不要提权"。
@@ -517,6 +521,46 @@ mod tests {
             source,
             target: ram.join("dev\\boot-cache"),
         }
+    }
+
+    #[test]
+    fn folder_rule_is_skipped_by_boot_rebuild() {
+        let base = std::env::temp_dir().join(format!("td_boot_folder_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let folder = base.join("managed");
+        let ram = base.join("ram");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&ram).unwrap();
+
+        let store = Store::open_in_memory().unwrap();
+        let root_id = store
+            .insert_root("RAM", &ram.to_string_lossy(), true, 3000)
+            .unwrap();
+        store
+            .insert_rule(&NewRule {
+                name: "系统 TEMP".into(),
+                category: "system".into(),
+                source_template: folder.to_string_lossy().into_owned(),
+                target_root_id: root_id,
+                target_subpath: String::new(),
+                link_type: "junction".into(),
+                redirect_mode: "folder".into(),
+                env_vars: Vec::new(),
+                env_scope: "user".into(),
+                want_enabled: true,
+                rebuild_on_boot: true,
+                notes: None,
+                excludes: Vec::new(),
+                auto_clean_policy: String::new(),
+                auto_clean_limit_bytes: 0,
+            })
+            .unwrap();
+
+        let report = run_boot_rebuild(&store).unwrap();
+        assert_eq!(report.rules_total, 0, "文件夹模式不参与开机重建");
+        assert_eq!(report.dirs_created, 0);
+        assert!(!report.has_problem(), "{}", report.one_line());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

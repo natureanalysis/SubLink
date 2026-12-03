@@ -45,8 +45,8 @@ mod setting_options_tests;
 pub use apply::{apply_rule, ApplyOptions, Outcome};
 pub use perm::{ensure_dir_access, ensure_link_access};
 pub use resolve::{
-    boot_requires_elevation, clean_dir_for_rule, is_setting_mode, resolve, rule_link_type,
-    rule_requires_elevation, source_requires_elevation, Resolved,
+    boot_requires_elevation, clean_dir_for_rule, is_folder_mode, is_setting_mode, resolve,
+    rule_link_type, rule_requires_elevation, source_requires_elevation, Resolved,
 };
 pub use restore::{relink_rule, restore_rule, retarget_rule_link};
 pub use setting::{

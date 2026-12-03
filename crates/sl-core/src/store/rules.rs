@@ -244,8 +244,10 @@ impl Store {
         // 需不需要提权，有两个来源：
         // 1. 源路径本身受保护（`C:\Program Files` 等）—— 搬数据要管理员权限；
         // 2. 「系统设置模式」且作用域是机器级（HKLM）—— 写注册表要管理员权限。
-        // 漏掉第 2 条会导致 apply 时拿到"拒绝访问"，且不会自动转成提权流程。
-        let needs_elev = pf.requires_elevation || setting_scope_needs_elevation(nr);
+        // 「文件夹模式」没有 apply 动作，不需要提权（清理权限由清理操作自身处理）。
+        let needs_elev = (nr.redirect_mode != crate::store::REDIRECT_MODE_FOLDER
+            && pf.requires_elevation)
+            || setting_scope_needs_elevation(nr);
 
         self.conn().execute(
             "INSERT INTO rules(name, category, source_template, source_norm, target_root_id,
@@ -301,7 +303,9 @@ impl Store {
 
         // 提权需求随源路径 / 重定向方式 / 作用域变化，重新算一遍。
         let pf = crate::safety::preflight_source(&source);
-        let needs_elev = pf.requires_elevation || setting_scope_needs_elevation(nr);
+        let needs_elev = (nr.redirect_mode != crate::store::REDIRECT_MODE_FOLDER
+            && pf.requires_elevation)
+            || setting_scope_needs_elevation(nr);
 
         let conn = self.conn();
         let tx = conn.unchecked_transaction()?;

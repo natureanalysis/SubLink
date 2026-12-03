@@ -17,8 +17,8 @@ pub mod rules;
 pub mod undo;
 
 pub use model::{
-    category_label, EventRow, NewRule, Operation, Root, Rule, CATEGORIES, REDIRECT_MODE_LINK,
-    REDIRECT_MODE_SETTING, ROOT_COLUMNS, RULE_COLUMNS,
+    category_label, EventRow, NewRule, Operation, Root, Rule, CATEGORIES, REDIRECT_MODE_FOLDER,
+    REDIRECT_MODE_LINK, REDIRECT_MODE_SETTING, ROOT_COLUMNS, RULE_COLUMNS,
 };
 pub use undo::{UndoOutcome, UndoState};
 
@@ -30,7 +30,10 @@ use rusqlite::Connection;
 use crate::error::SlResult;
 
 /// 当前 schema 版本。加迁移时递增，并在 `migrate` 里补一段 `if current < N`。
-pub const SCHEMA_VERSION: i32 = 7;
+///
+/// v8：重定向方式新增 `folder`。老库的 `redirect_mode` 是 v5 用 `ALTER TABLE`
+/// 加的、本来就没有 CHECK 约束，可直接存新值；新库由 `schema.sql` 放行。
+pub const SCHEMA_VERSION: i32 = 8;
 
 /// 视为"已结束"的操作流水阶段。其余阶段在启动时都算待修复项。
 pub const OP_TERMINAL_PHASES: [&str; 3] = ["done", "failed", "rolled_back"];

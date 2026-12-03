@@ -13,13 +13,17 @@ pub(crate) fn print_status_line(i: usize, st: &engine::RuleStatus) {
         st.name
     );
     println!("{}", tf("cli.label_source", &[("path", &st.source)]));
-    println!(
-        "{}",
-        tf("cli.label_target", &[
-            ("path", &st.target),
-            ("link", &st.link_type),
-        ])
-    );
+    if st.redirect_mode == sl_core::store::REDIRECT_MODE_FOLDER {
+        println!("{}", t("cli.label_folder"));
+    } else {
+        println!(
+            "{}",
+            tf("cli.label_target", &[
+                ("path", &st.target),
+                ("link", &st.link_type),
+            ])
+        );
+    }
     println!(
         "{}",
         tf("cli.label_status", &[
@@ -37,12 +41,17 @@ pub(crate) fn print_status_line(i: usize, st: &engine::RuleStatus) {
 }
 
 pub(crate) fn print_rule_row(rule: &Rule) {
+    let target = if rule.redirect_mode == sl_core::store::REDIRECT_MODE_FOLDER {
+        rule.source_template.as_str()
+    } else {
+        rule.target_subpath.as_str()
+    };
     println!(
         "#{:<4} [{}] {}  →  {}",
         rule.id,
         sl_core::store::category_label(&rule.category),
         rule.name,
-        rule.target_subpath
+        target
     );
     println!(
         "{}",
@@ -67,6 +76,8 @@ pub(crate) fn print_rule_row(rule: &Rule) {
                 ("scope", &scope),
             ])
         );
+    } else if rule.redirect_mode == sl_core::store::REDIRECT_MODE_FOLDER {
+        println!("{}", t("cli.rule_detail_folder"));
     }
     if let Some(n) = &rule.notes {
         println!("{}", tf("cli.label_notes", &[("notes", n)]));

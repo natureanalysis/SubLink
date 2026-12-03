@@ -45,7 +45,8 @@ pub struct Rule {
     pub target_root_id: i64,
     pub target_subpath: String,
     pub link_type: String,
-    /// 重定向方式：`link`（源路径上建 Junction/符号链接）/ `setting`（直接改系统设置）。
+    /// 重定向方式：`link`（源路径上建 Junction/符号链接）/ `setting`（直接改系统设置）/
+    /// `folder`（只登记一个受管文件夹，不建链接、不改系统设置，仅用于清理）。
     pub redirect_mode: String,
     /// `setting` 模式下要改的环境变量名（`TEMP` / `TMP` / `LOCALAPPDATA`）。
     /// `link` 模式为空。
@@ -92,7 +93,13 @@ impl Rule {
     }
 
     /// 目标完整路径 = 目标根 + 相对子路径。
+    ///
+    /// `folder` 模式没有「源 → 目标」的指向关系：登记的 `source_template` 就是
+    /// 受管文件夹本身，目标与源相同（清理、占用统计都按这个目录算）。
     pub fn resolved_target(&self, root: &Root) -> (PathBuf, Vec<String>) {
+        if self.redirect_mode == REDIRECT_MODE_FOLDER {
+            return self.resolved_source();
+        }
         let (base, unknown) = root.resolved_path();
         let sub = self.target_subpath.trim().trim_start_matches(['\\', '/']);
         if sub.is_empty() {
@@ -142,6 +149,8 @@ pub const CATEGORIES: &[&str] = &[
 pub const REDIRECT_MODE_LINK: &str = "link";
 /// 重定向方式：系统设置（直接改注册表里的环境变量）。
 pub const REDIRECT_MODE_SETTING: &str = "setting";
+/// 重定向方式：受管文件夹（只登记一个已有文件夹作为清理目标，不建链接、不改系统设置）。
+pub const REDIRECT_MODE_FOLDER: &str = "folder";
 
 fn default_redirect_mode() -> String {
     REDIRECT_MODE_LINK.into()
@@ -160,7 +169,7 @@ pub struct NewRule {
     pub target_root_id: i64,
     pub target_subpath: String,
     pub link_type: String,
-    /// 重定向方式：`link` / `setting`。缺省（老配置）= `link`。
+    /// 重定向方式：`link` / `setting` / `folder`。缺省（老配置）= `link`。
     #[serde(default = "default_redirect_mode")]
     pub redirect_mode: String,
     /// `setting` 模式要改的环境变量名。缺省 = 空（= link 模式）。

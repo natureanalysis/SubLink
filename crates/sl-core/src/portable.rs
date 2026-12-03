@@ -57,7 +57,7 @@ pub struct BundleRule {
     pub target_subpath: String,
     #[serde(default = "junction_link")]
     pub link_type: String,
-    /// 重定向方式：`link` / `setting`。旧配置文件无此字段 → `link`。
+    /// 重定向方式：`link` / `setting` / `folder`。旧配置文件无此字段 → `link`。
     #[serde(default = "default_redirect_mode")]
     pub redirect_mode: String,
     /// 「系统设置模式」下要改的环境变量名。旧配置文件无此字段 → 空。
@@ -538,6 +538,42 @@ mod tests {
         let rep2 = import_bundle(&dst2, &bundle, None, false).unwrap();
         assert_eq!(rep2.roots_created, 1);
         assert_eq!(dst2.list_roots().unwrap()[0].path, "R:\\");
+    }
+
+    #[test]
+    fn folder_mode_roundtrip() {
+        let src = Store::open_in_memory().unwrap();
+        let root_id = src.insert_root("RAM", "R:", true, 90000).unwrap();
+        src.insert_rule(&NewRule {
+            name: "系统 TEMP".into(),
+            category: "system".into(),
+            source_template: r"C:\Temp\FolderMode".into(),
+            target_root_id: root_id,
+            target_subpath: String::new(),
+            link_type: "junction".into(),
+            redirect_mode: "folder".into(),
+            env_vars: Vec::new(),
+            env_scope: "user".into(),
+            want_enabled: true,
+            rebuild_on_boot: true,
+            notes: None,
+            excludes: Vec::new(),
+            auto_clean_policy: "empty".into(),
+            auto_clean_limit_bytes: 1024,
+        })
+        .unwrap();
+
+        let bundle = export_bundle(&src).unwrap();
+        assert_eq!(bundle.rules[0].redirect_mode, "folder");
+        assert!(bundle.rules[0].target_subpath.is_empty());
+
+        let dst = Store::open_in_memory().unwrap();
+        let rep = import_bundle(&dst, &bundle, None, false).unwrap();
+        assert_eq!(rep.rules_created, 1);
+        let r = &dst.list_rules().unwrap()[0];
+        assert_eq!(r.redirect_mode, "folder");
+        assert!(r.target_subpath.is_empty(), "文件夹模式没有目标子路径");
+        assert_eq!(r.auto_clean_limit_bytes, 1024);
     }
 
     #[test]

@@ -416,6 +416,20 @@ fn state_keys_are_stable() {
         }),
         "link_ok_empty"
     );
+    assert_eq!(
+        state_key(&LinkState::ManagedFolder {
+            path: PathBuf::from("R:\\Temp"),
+            has_content: true,
+        }),
+        "folder_ok"
+    );
+    assert_eq!(
+        state_key(&LinkState::ManagedFolder {
+            path: PathBuf::from("R:\\Temp"),
+            has_content: false,
+        }),
+        "folder_empty"
+    );
 }
 
 #[test]
@@ -438,4 +452,64 @@ fn clean_dir_follows_link_state() {
     assert_eq!(clean_dir_for_rule(&env.store, &rule).unwrap(), env.target);
 
     let _ = fs::remove_dir_all(&env.base);
+}
+/// 受管文件夹模式：只登记一个已有文件夹，不建链接、不搬数据、不改系统设置。
+#[test]
+fn folder_mode_apply_restore_relink_are_noops() {
+    let base = std::env::temp_dir().join(format!("td_engine_folder_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let folder = base.join("managed");
+    let ram = base.join("ram");
+    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(&ram).unwrap();
+    fs::write(folder.join("keep.txt"), b"data").unwrap();
+
+    let store = Store::open_in_memory().unwrap();
+    store
+        .insert_root("RAM", &ram.to_string_lossy(), true, 1000)
+        .unwrap();
+    let id = store
+        .insert_rule(&NewRule {
+            name: "系统 TEMP".into(),
+            category: "system".into(),
+            source_template: folder.to_string_lossy().into_owned(),
+            target_root_id: 1,
+            target_subpath: String::new(),
+            link_type: "junction".into(),
+            redirect_mode: "folder".into(),
+            env_vars: Vec::new(),
+            env_scope: "user".into(),
+            want_enabled: true,
+            rebuild_on_boot: true,
+            notes: None,
+            excludes: Vec::new(),
+            auto_clean_policy: String::new(),
+            auto_clean_limit_bytes: 0,
+        })
+        .unwrap();
+    let rule = store.get_rule(id).unwrap();
+    assert!(is_folder_mode(&rule));
+    assert_eq!(clean_dir_for_rule(&store, &rule).unwrap(), folder);
+
+    let st = rule_status(&store, &rule).unwrap();
+    assert!(
+        matches!(st.state, LinkState::ManagedFolder { has_content: true, .. }),
+        "{:?}",
+        st.state
+    );
+    assert_eq!(st.badge, "✅");
+
+    let out = apply_rule(&store, &rule, &ApplyOptions::default(), &mut noop).unwrap();
+    assert_eq!(out.action, "already_ok");
+    assert!(folder.join("keep.txt").exists());
+    assert!(!fs::symlink_metadata(&folder).unwrap().file_type().is_symlink());
+
+    let out = restore_rule(&store, &rule, &ApplyOptions::default(), &mut noop).unwrap();
+    assert_eq!(out.action, "already_plain");
+    let out = relink_rule(&store, &rule).unwrap();
+    assert_eq!(out.action, "already_ok");
+    assert!(retarget_rule_link(&store, &rule).unwrap().is_none());
+    assert!(folder.join("keep.txt").exists());
+
+    let _ = fs::remove_dir_all(&base);
 }

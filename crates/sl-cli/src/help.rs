@@ -39,8 +39,10 @@ fn print_help_zh() {
   rules list [--enabled] [--category 分类] [--search 关键词] [--json]
   rules add <名称> <源路径模板> <目标子目录> [--root id] [--category 分类]
             [--link-type junction|symlink_dir] [--enable] [--no-boot] [--notes 备注]
-            [--redirect-mode link|setting]           重定向方式：link=在源路径建 Junction（默认）
+            [--redirect-mode link|setting|folder]     重定向方式：link=在源路径建 Junction（默认）
                                                  setting=直接改系统环境变量（不建链接）
+                                                 folder=只登记已有文件夹为清理目标（不建链接、
+                                                 不搬数据、不改系统设置；省略目标子目录）
             [--env-vars TEMP,TMP]                   setting 模式要改的环境变量（逗号分隔）
                                                  可选：TEMP / TMP
             [--env-scope user|machine]              setting 模式的写入作用域：
@@ -157,8 +159,10 @@ Global options:
   rules list [--enabled] [--category cat] [--search keyword] [--json]
   rules add <name> <source-template> <target-subpath> [--root id] [--category cat]
             [--link-type junction|symlink_dir] [--enable] [--no-boot] [--notes note]
-            [--redirect-mode link|setting]           Redirect method: link=build a junction at the source (default)
+            [--redirect-mode link|setting|folder]    Redirect method: link=build a junction at the source (default)
                                                  setting=rewrite system environment variables (no link)
+                                                 folder=register an existing folder as a cleanup target
+                                                 (no link, no move, no system setting; omit target subpath)
             [--env-vars TEMP,TMP]                   Env vars to rewrite in setting mode (comma separated)
                                                  Choices: TEMP / TMP
             [--env-scope user|machine]              Write scope in setting mode:

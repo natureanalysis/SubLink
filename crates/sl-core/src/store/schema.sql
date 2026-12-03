@@ -29,10 +29,12 @@ CREATE TABLE IF NOT EXISTS rules (
     link_type         TEXT    NOT NULL DEFAULT 'junction'
                               CHECK (link_type IN ('junction', 'symlink_dir')),
     -- 重定向方式：'link' = 在源路径上建 Junction/符号链接（默认）；
-    --              'setting' = 直接改注册表里的环境变量（如 TEMP/TMP）。
-    -- 两者互斥：setting 模式下 link_type 不生效（没有链接可言）。
+    --              'setting' = 直接改注册表里的环境变量（如 TEMP/TMP）；
+    --              'folder' = 只登记一个已有文件夹作为清理目标，不建链接、不改系统设置。
+    -- 三者互斥：setting 模式下 link_type 不生效（没有链接可言）；
+    -- folder 模式下 link_type / target_subpath 均不生效。
     redirect_mode     TEXT    NOT NULL DEFAULT 'link'
-                              CHECK (redirect_mode IN ('link', 'setting')),
+                              CHECK (redirect_mode IN ('link', 'setting', 'folder')),
     -- setting 模式要改的环境变量名（JSON 数组，如 ["TEMP","TMP"]）。
     -- link 模式恒为空串。
     env_vars          TEXT    NOT NULL DEFAULT '[]',

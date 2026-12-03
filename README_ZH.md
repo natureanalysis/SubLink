@@ -200,8 +200,10 @@ sublink restore --all
   rules list [--enabled] [--category 分类] [--search 关键词] [--json]
   rules add <名称> <源路径模板> <目标子目录> [--root id] [--category 分类]
             [--link-type junction|symlink_dir] [--enable] [--no-boot] [--notes 备注]
-            [--redirect-mode link|setting]          link=在源路径建 Junction（默认）
+            [--redirect-mode link|setting|folder]  link=在源路径建 Junction（默认）
                                                   setting=直接改系统环境变量（不建链接）
+                                                  folder=只登记已有文件夹为清理目标（不建链接、
+                                                  不搬数据、不改系统设置；省略目标子目录）
             [--env-vars TEMP,TMP]                  setting 模式要改的环境变量（逗号分隔）
                                                   可选：TEMP / TMP / LOCALAPPDATA
             [--env-scope user|machine]             user=HKCU（当前用户，免提权）
@@ -296,6 +298,20 @@ apply 会被安全检查以「变量当前指向与规则登记的源路径不�
 
 命令行的 `--redirect-mode setting` 不做这层过滤（那是给脚本用的显式开关），
 但保存规则时同样会校验：源路径与变量当前值对不上就拒绝保存并说明原因。
+
+## 只登记文件夹（仅清理）
+
+有些文件夹不需要（也不适合）重定向，只需要纳入清理 —— 例如系统 TEMP 已经在系统设置里
+指向了 RAM 盘上的某个目录，SubLink 只需要按时清空它。这类目标用 `--redirect-mode folder`
+登记，第二个路径参数就是该文件夹本身：
+
+```powershell
+sublink rules add "系统 TEMP" "R:\Temp" --redirect-mode folder `
+  --auto-clean older:86400 --auto-clean-limit 2048
+```
+
+这种规则**不建链接、不搬数据、不改系统设置**，只参与手动清理、定时清理和
+「文件夹容量上限」触发的自动清理。
 
 ---
 

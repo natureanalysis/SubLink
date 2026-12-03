@@ -39,7 +39,7 @@ pub(crate) fn cmd_rules(store: &Store, p: &Parsed) -> SlResult<()> {
         "add" => {
             let name = p.required(1, "<名称>")?;
             let source = p.required(2, "<源路径模板，如 %LOCALAPPDATA%\\X\\Cache>")?;
-            let subpath = p.required(3, "<目标子目录，如 browsers\\chrome>")?;
+
 
             let root_id = match p.value("root") {
                 Some(v) => v
@@ -82,7 +82,7 @@ pub(crate) fn cmd_rules(store: &Store, p: &Parsed) -> SlResult<()> {
                 ));
             }
 
-            // 重定向方式：link（建 Junction）/ setting（直接改系统设置）。
+            // 重定向方式：link（建 Junction）/ setting（直接改系统设置）/ folder（仅清理）。
             let redirect_mode = p
                 .value("redirect-mode")
                 .unwrap_or("link")
@@ -90,11 +90,18 @@ pub(crate) fn cmd_rules(store: &Store, p: &Parsed) -> SlResult<()> {
                 .to_string();
             if redirect_mode != sl_core::store::REDIRECT_MODE_LINK
                 && redirect_mode != sl_core::store::REDIRECT_MODE_SETTING
+                && redirect_mode != sl_core::store::REDIRECT_MODE_FOLDER
             {
                 return Err(SlError::Other(
-                    "--redirect-mode 只能是 link 或 setting".into(),
+                    "--redirect-mode 只能是 link、setting 或 folder".into(),
                 ));
             }
+            // folder 模式没有「目标子目录」：第二个位置参数就是受管文件夹本身。
+            let subpath = if redirect_mode == sl_core::store::REDIRECT_MODE_FOLDER {
+                p.pos(3).unwrap_or("").trim().to_string()
+            } else {
+                p.required(3, "<目标子目录，如 browsers\\chrome>")?
+            };
 
             // 系统设置模式：要改哪些环境变量（TEMP/TMP）、
             // 写到哪一层（HKCU 用户级 / HKLM 机器级）。

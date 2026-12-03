@@ -57,6 +57,12 @@ pub fn is_setting_mode(rule: &Rule) -> bool {
     rule.redirect_mode == crate::store::REDIRECT_MODE_SETTING
 }
 
+/// 这条规则是不是「受管文件夹模式」：只登记一个已有文件夹作为清理目标，
+/// 不搬数据、不建链接、不改系统设置。
+pub fn is_folder_mode(rule: &Rule) -> bool {
+    rule.redirect_mode == crate::store::REDIRECT_MODE_FOLDER
+}
+
 /// 这条规则**执行时**（apply / restore）是否需要管理员权限。
 ///
 /// 两个来源，**缺一不可**：
@@ -65,6 +71,9 @@ pub fn is_setting_mode(rule: &Rule) -> bool {
 ///
 /// 提权 worker 靠它决定要不要走管理员身份。
 pub fn rule_requires_elevation(store: &Store, rule: &Rule) -> bool {
+    if is_folder_mode(rule) {
+        return false;
+    }
     let scope_needs = is_setting_mode(rule)
         && crate::sysenv::EnvScope::parse(&rule.env_scope)
             .map(|s| s.requires_elevation())
@@ -101,7 +110,7 @@ pub fn source_requires_elevation(store: &Store, rule: &Rule) -> bool {
 /// 「需要提权」把它跳过了，于是 RAM 盘上的目标目录消失，
 /// 环境变量指向一个不存在的目录，新进程写临时文件直接失败。
 pub fn boot_requires_elevation(store: &Store, rule: &Rule) -> bool {
-    if is_setting_mode(rule) {
+    if is_setting_mode(rule) || is_folder_mode(rule) {
         return false;
     }
     source_requires_elevation(store, rule)
@@ -110,10 +119,14 @@ pub fn boot_requires_elevation(store: &Store, rule: &Rule) -> bool {
 /// 一条规则**真正要清理的目录**：
 /// 源已是链接（联接/符号链接）→ 真实内容在 RAM 盘目标上，清目标；
 /// 否则（普通目录 / 尚未链接）→ 清源。
+/// `folder` 模式登记的源就是受管文件夹本身，始终清源。
 ///
 /// GUI 与 CLI 共用这一条判定，避免"清哪个目录"两处各写一份而漂移。
 pub fn clean_dir_for_rule(store: &Store, rule: &Rule) -> SlResult<PathBuf> {
     let resolved = resolve(store, rule)?;
+    if is_folder_mode(rule) {
+        return Ok(resolved.source);
+    }
     let source_is_link = std::fs::symlink_metadata(&resolved.source)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false);

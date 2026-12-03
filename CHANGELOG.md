@@ -2,6 +2,21 @@
 
 （按惯例用日期标题，不引入语义化版本号。）
 
+## 2026-12-03（新增「文件夹模式」：只登记清理目标，不建链接）
+
+### 新增
+
+* **重定向方式新增 `folder`（文件夹）**：只登记一个已有文件夹作为清理目标 ——
+  不搬数据、不建链接、不改系统设置。适用于系统 TEMP 等已经通过系统设置指向
+  目标路径、只差自动清理的目录。
+  * 参与手动清理、定时清理与「文件夹容量上限」触发的自动清理；不参与开机重建。
+  * GUI：「重定向方式」下拉新增「文件夹（仅清理，不建链接）」，只需填写文件夹路径。
+  * CLI：`rules add <名称> <文件夹路径> --redirect-mode folder`（省略目标子目录）。
+  * 数据：`redirect_mode = 'folder'`；schema v8 放行新值，老库无需迁移 DDL。
+  * 护栏：`engine::tests::folder_mode_apply_restore_relink_are_noops`、
+    `usecase::water::tests::folder_mode_rule_participates_in_folder_auto_clean`、
+    `crates/sl-gui/tests/folder_mode_contract.rs`（6 项前后端接缝）。
+
 ## 2026-11-10（项目更名为 SubLink）
 
 ### 变更

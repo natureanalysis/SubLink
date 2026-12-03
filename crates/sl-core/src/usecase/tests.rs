@@ -105,6 +105,22 @@ fn rule_form_wire_contract_is_snake_case() {
 }
 
 #[test]
+fn folder_mode_form_allows_empty_subpath() {
+    let env = setup("folderform");
+    let mut f = form(&env, "系统 TEMP", "");
+    f.redirect_mode = "folder".into();
+    let id = add_rule(&env.store, &f).unwrap();
+    let rule = env.store.get_rule(id).unwrap();
+    assert_eq!(rule.redirect_mode, "folder");
+    assert!(rule.target_subpath.is_empty());
+
+    let snap = snapshot(&env.store).unwrap();
+    assert_eq!(snap.rules[0].badge, "✅", "受管文件夹有内容时应显示正常");
+    assert_eq!(snap.rules[0].redirect_mode, "folder");
+    let _ = fs::remove_dir_all(&env.base);
+}
+
+#[test]
 fn apply_opts_wire_contract_is_snake_case() {
     let json = r#"{"dry_run":true,"allow_merge":false,"skip_lock_check":true,"best_effort":true,"sha256":false}"#;
     let opts: ApplyOpts = serde_json::from_str(json).expect("选项字段名必须一致");

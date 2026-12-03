@@ -46,7 +46,11 @@ pub fn update_rule(store: &Store, id: i64, form: &RuleForm) -> SlResult<()> {
     // 「重建链接」与开机重建也会因为"链接有效"而放过它。
     //
     // 源模板也变了的话，旧链接挂在另一条路径上，这里不能擅自猜，仍交给用户重新应用。
-    let retarget = old.source_template == next.source_template
+    // 只有「链接 → 链接」的保存才自动重指向：切到系统设置/文件夹模式时，
+    // 源路径上的旧链接不属于新模式的执行语义，不能在这里重建。
+    let retarget = old.redirect_mode == crate::store::REDIRECT_MODE_LINK
+        && next.redirect_mode == crate::store::REDIRECT_MODE_LINK
+        && old.source_template == next.source_template
         && (old.target_root_id != next.target_root_id
             || old.target_subpath != next.target_subpath
             || old.link_type != next.link_type);
@@ -87,15 +91,19 @@ pub(crate) fn validate_form(form: &RuleForm) -> SlResult<()> {
         return Err(SlError::InvalidPath(t("form.source_empty").into()));
     }
     validate_category_name(&form.category)?;
-    if form.target_subpath.trim().is_empty() {
+    // folder 模式没有「目标根 + 子路径」的概念：登记的源路径本身就是受管文件夹。
+    if form.redirect_mode != crate::store::REDIRECT_MODE_FOLDER
+        && form.target_subpath.trim().is_empty()
+    {
         return Err(SlError::InvalidPath(t("form.subpath_empty").into()));
     }
     if LinkType::parse(&form.link_type).is_none() {
         return Err(SlError::InvalidPath(t("form.bad_link_type").into()));
     }
-    // 重定向方式：只能是 link / setting。
+    // 重定向方式：只能是 link / setting / folder。
     if form.redirect_mode != crate::store::REDIRECT_MODE_LINK
         && form.redirect_mode != crate::store::REDIRECT_MODE_SETTING
+        && form.redirect_mode != crate::store::REDIRECT_MODE_FOLDER
     {
         return Err(SlError::InvalidPath(t("form.bad_redirect_mode").into()));
     }

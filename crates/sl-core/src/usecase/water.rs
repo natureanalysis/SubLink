@@ -365,6 +365,11 @@ fn run_auto_clean(store: &Store, levels: &[WaterLevel]) -> SlResult<()> {
 
     let mut tally = AutoCleanTally::default();
     for rule in store.list_rules()? {
+        // 「文件夹模式」的 target_root_id 只是占位，与卷水位无关；
+        // 它由「文件夹容量上限」与定时清理两条路径负责。
+        if engine::is_folder_mode(&rule) {
+            continue;
+        }
         if rule.auto_clean_policy.trim().is_empty()
             || !critical_roots.contains(&rule.target_root_id)
         {
@@ -741,6 +746,36 @@ mod tests {
             !saved_state(&store).contains_key(&id),
             "取消上限后状态项应被清掉"
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 「文件夹模式」规则没有链接，但登记的文件夹本身就是清理目标：
+    /// 文件夹容量上限路径必须把它一并纳入。
+    #[test]
+    fn folder_mode_rule_participates_in_folder_auto_clean() {
+        let (store, src, base) = folder_env("foldermode");
+        let id = store
+            .insert_rule(&crate::store::NewRule {
+                name: "系统 TEMP".into(),
+                category: "system".into(),
+                source_template: src.to_string_lossy().into_owned(),
+                target_root_id: 1,
+                target_subpath: String::new(),
+                link_type: "junction".into(),
+                redirect_mode: "folder".into(),
+                env_vars: Vec::new(),
+                env_scope: "user".into(),
+                want_enabled: true,
+                rebuild_on_boot: true,
+                notes: None,
+                excludes: Vec::new(),
+                auto_clean_policy: "empty".into(),
+                auto_clean_limit_bytes: 25,
+            })
+            .unwrap();
+        run_folder_auto_clean(&store).unwrap();
+        assert_eq!(dir_files(&src), 0, "文件夹模式应作为清理目标被清空");
+        assert!(saved_state(&store).contains_key(&id), "清过必须记时间戳");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

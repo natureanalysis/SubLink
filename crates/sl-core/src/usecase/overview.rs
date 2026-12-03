@@ -211,6 +211,9 @@ fn merge_view(
                 vars: rule.env_vars.clone(),
             }]
         }
+    } else if rule.redirect_mode == crate::store::REDIRECT_MODE_FOLDER {
+        // 文件夹模式的路径不是「某个环境变量当前指向的位置」，不提供系统设置选项。
+        Vec::new()
     } else {
         engine::setting_options_for_source(&resolved.source)
     };

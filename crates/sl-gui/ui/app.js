@@ -818,6 +818,8 @@ function renderRows() {
       detail.textContent = (r.env_vars || []).join('/') + ' · ' + t(
         r.env_scope === 'machine' ? 'sysenv.scope.machine' : 'sysenv.scope.user');
       tdLink.appendChild(detail);
+    } else if (r.redirect_mode === 'folder') {
+      tdLink.textContent = t('badge.folder');
     } else {
       tdLink.textContent = r.link_type === 'symlink_dir' ? t('badge.symlink') : t('badge.junction');
     }
@@ -834,7 +836,12 @@ function renderRows() {
     const tdTgt = editTd('target', 'cell-target');
     const tgt = document.createElement('div');
     tgt.className = 'cell-path root';
-    tgt.textContent = r.target;
+    if (r.redirect_mode === 'folder') {
+      tgt.textContent = '—';
+      tgt.title = t('inline.folder_hint');
+    } else {
+      tgt.textContent = r.target;
+    }
     tdTgt.appendChild(tgt);
 
     // 占用空间（MB）：只有点过「空间统计」才有数，未统计时给占位符。
@@ -2409,7 +2416,7 @@ function ruleFormOf(rule, patch) {
 function validateRuleValues(form) {
   if (!form.name) throw new Error(t('inline.name_required'));
   if (!form.source_template) throw new Error(t('inline.source_required'));
-  if (!form.target_subpath) throw new Error(t('inline.sub_required'));
+  if (form.redirect_mode !== 'folder' && !form.target_subpath) throw new Error(t('inline.sub_required'));
   if (form.auto_clean_limit_bytes < 0) throw new Error(t('inline.bad_limit'));
   if (form.auto_clean_limit_bytes > 0 && !form.auto_clean_policy) {
     throw new Error(t('rule.auto.limit_needs_policy'));
@@ -2457,7 +2464,11 @@ function buildFieldEditor(field, src) {
       return { notes: inp.value.trim() || null };
     };
   } else if (field === 'source') {
-    const inp = cellInput(src.source_template, t('inline.source_ph'));
+    const isFolder = src.redirect_mode === 'folder';
+    const inp = cellInput(
+      src.source_template,
+      isFolder ? t('inline.folder_path_ph') : t('inline.source_ph')
+    );
     inp.spellcheck = false;
     const hint = document.createElement('div');
     hint.className = 'cell-hint';
@@ -2538,8 +2549,9 @@ function buildFieldEditor(field, src) {
     focus = sel;
     read = function () { return { link_type: sel.value }; };
   } else if (field === 'redirect_mode') {
-    // 重定向方式：链接（建 Junction）/ 系统设置（改环境变量）。
-    // 选「系统设置」时展开变量名与作用域两栏；选「链接」时展开链接类型。
+    // 重定向方式：链接（建 Junction）/ 系统设置（改环境变量）/ 文件夹（仅清理）。
+    // 选「系统设置」时展开变量名与作用域两栏；选「链接」时展开链接类型；
+    // 选「文件夹」时既无链接也无变量 —— 目标文件夹在「源路径」列填写。
     //
     // 「系统设置」只对"源路径正好是某个 TEMP/TMP 当前指向的目录"的规则可实现：
     // 这个模式改的是注册表里的环境变量值，变量指向别处就落不了地
@@ -2550,10 +2562,11 @@ function buildFieldEditor(field, src) {
     const curMode = src.redirect_mode || 'link';
     const modePairs = [['link', t('inline.mode_link')]];
     if (canSetting) modePairs.push(['setting', t('inline.mode_setting')]);
+    modePairs.push(['folder', t('inline.mode_folder')]);
     // 兜底：当前值不在候选里（存量规则被外部改过）时补一条，
     // 免得下拉变空、一保存就把规则静默降级成链接模式。
     if (!modePairs.some(function (p) { return p[0] === curMode; })) {
-      modePairs.push([curMode, t('inline.mode_setting')]);
+      modePairs.push([curMode, curMode === 'folder' ? t('inline.mode_folder') : t('inline.mode_setting')]);
     }
     const mode = cellSelect(modePairs, curMode);
     const linkSel = cellSelect([
@@ -2580,11 +2593,6 @@ function buildFieldEditor(field, src) {
     const varBox = cellRow(varsSel, scopeSel);
     const hint = document.createElement('div');
     hint.className = 'cell-hint';
-    if (canSetting) {
-      hint.textContent = t('inline.setting_available');
-    } else {
-      hint.textContent = t('inline.setting_unavailable');
-    }
     box.appendChild(mode);
     box.appendChild(linkBox);
     box.appendChild(varBox);
@@ -2592,11 +2600,20 @@ function buildFieldEditor(field, src) {
     focus = mode;
     function syncMode() {
       const isSetting = mode.value === 'setting';
-      linkBox.style.display = isSetting ? 'none' : '';
+      const isFolder = mode.value === 'folder';
+      linkBox.style.display = (isSetting || isFolder) ? 'none' : '';
       varBox.style.display = isSetting ? '' : 'none';
-      // 提示分两种：不可用时**始终**显示（它解释的是"为什么没有这个选项"）；
-      // 可用时只在链接模式下显示 —— 选了系统设置，两栏里已经写着变量与作用域。
-      hint.style.display = (isSetting && canSetting) ? 'none' : '';
+      if (isFolder) {
+        hint.textContent = t('inline.folder_hint');
+        hint.style.display = '';
+      } else if (isSetting && canSetting) {
+        // 两栏里已经写着变量与作用域，不需要额外说明。
+        hint.style.display = 'none';
+      } else {
+        // 不可用时**始终**显示（它解释的是"为什么没有这个选项"）。
+        hint.textContent = canSetting ? t('inline.setting_available') : t('inline.setting_unavailable');
+        hint.style.display = '';
+      }
     }
     mode.addEventListener('change', syncMode);
     syncMode();
@@ -2607,6 +2624,9 @@ function buildFieldEditor(field, src) {
           env_vars: varsSel.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),
           env_scope: scopeSel.value,
         };
+      }
+      if (mode.value === 'folder') {
+        return { redirect_mode: 'folder', target_subpath: '', link_type: 'junction', env_vars: [], env_scope: 'user' };
       }
       return { redirect_mode: 'link', link_type: linkSel.value, env_vars: [], env_scope: 'user' };
     };
@@ -2716,6 +2736,7 @@ function isLinkedRule(rule) {
 
 /** 改源路径后必须由用户重新应用（可能涉及搬运数据，不能静默做）。 */
 function needsReapply(rule, patch) {
+  if (rule.redirect_mode === 'folder') return false;
   if (!isLinkedRule(rule)) return false;
   if (patch.source_template !== undefined && !sameRuleValue(rule.source_template, patch.source_template)) return true;
   // 「系统设置模式」改了目标/变量/作用域 → 环境变量要重新指向新目标，
@@ -2730,7 +2751,9 @@ function needsReapply(rule, patch) {
 
 /** 改目标 / 链接类型：后端会自动删掉源路径上的旧链接，并按新目标重建。 */
 function autoRetargets(rule, patch) {
+  if (rule.redirect_mode === 'folder') return false;
   if (!isLinkedRule(rule)) return false;
+  if (patch.redirect_mode !== undefined && patch.redirect_mode !== 'link') return false;
   if (patch.source_template !== undefined && !sameRuleValue(rule.source_template, patch.source_template)) return false;
   // 「系统设置模式」没有链接可重建 —— 改了目标/变量必须由用户重新应用。
   if (rule.redirect_mode === 'setting') return false;
@@ -2769,6 +2792,8 @@ async function saveRulePatch(rule, patch) {
 /** 把一个单元格切换成编辑态。回车 / 失焦保存，Esc 撤销。 */
 function beginCellEdit(td, rule, field) {
   if (inlineSaving || !td || !rule) return;
+  // 文件夹模式没有「目标根 + 子路径」：点目标列等同于点源路径（目标文件夹）列。
+  if (rule.redirect_mode === 'folder' && field === 'target') field = 'source';
   if (activeCellEditor) {
     // 另一格还在编辑：先把那一格提交，避免两套输入控件抢焦点。
     activeCellEditor.commit();
@@ -4376,6 +4401,8 @@ function createMockBackend() {
     if (r._state === 'setting_ok') return tf('mock.state.setting_ok', { target: r.target });
     if (r._state === 'setting_ok_empty') return tf('mock.state.setting_ok_empty', { target: r.target });
     if (r._state === 'setting_mismatch') return t('mock.state.setting_mismatch');
+    if (r._state === 'folder_ok') return tf('mock.state.folder_ok', { path: r.source });
+    if (r._state === 'folder_empty') return tf('mock.state.folder_empty', { path: r.source });
     return t('mock.state.plain_dir');
   }
 
@@ -4587,6 +4614,14 @@ function createMockBackend() {
             added.env_scope = f.env_scope || 'user';
             added.notes = f.notes || null;
             added.excludes = f.excludes || [];
+            if (added.redirect_mode === 'folder') {
+              added.source = f.source_template;
+              added.target = f.source_template;
+              added.target_subpath = '';
+              added.badge = '✅';
+              added._state = 'folder_ok';
+              added.label = stateLabel(added);
+            }
           }
           return Promise.resolve(id);
         }
@@ -4614,6 +4649,14 @@ function createMockBackend() {
             r.excludes = args.form.excludes || [];
             r.auto_clean_policy = args.form.auto_clean_policy || '';
             r.auto_clean_limit_bytes = args.form.auto_clean_limit_bytes || 0;
+            if (r.redirect_mode === 'folder') {
+              r.source = args.form.source_template;
+              r.target = args.form.source_template;
+              r.target_subpath = '';
+              r.badge = '✅';
+              r._state = 'folder_ok';
+              r.label = stateLabel(r);
+            }
             // 改了字段就进撤销栈（真机是字段级前后值，mock 保持同样语义）。
             const changes = mockDiff(before, {
               name: r.name, category: r.category, source_template: r.source_template,

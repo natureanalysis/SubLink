@@ -18,7 +18,7 @@ pub struct RuleStatus {
     pub target: String,
     pub root: String,
     pub link_type: String,
-    /// 重定向方式：`link` / `setting`。
+    /// 重定向方式：`link` / `setting` / `folder`。
     pub redirect_mode: String,
     /// 「系统设置模式」下要改的环境变量名。
     pub env_vars: Vec<String>,
@@ -50,6 +50,11 @@ pub fn rule_status(store: &Store, rule: &Rule) -> SlResult<RuleStatus> {
             Err(e) => LinkState::ConfigInvalid {
                 reason: e.to_string(),
             },
+        }
+    } else if super::resolve::is_folder_mode(rule) {
+        LinkState::ManagedFolder {
+            path: r.source.clone(),
+            has_content: super::resolve::dir_has_content(&r.source),
         }
     } else {
         detect_link(&r.source, Some(&r.target))
@@ -118,6 +123,8 @@ pub fn state_key(state: &LinkState) -> &'static str {
         LinkState::SettingApplied { .. } => "setting_ok",
         LinkState::SettingAppliedEmpty { .. } => "setting_ok_empty",
         LinkState::SettingMismatch { .. } => "setting_mismatch",
+        LinkState::ManagedFolder { has_content: true, .. } => "folder_ok",
+        LinkState::ManagedFolder { .. } => "folder_empty",
         LinkState::ConfigInvalid { .. } => "config_invalid",
     }
 }
