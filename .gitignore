@@ -21,6 +21,9 @@ temp/
 *.log
 *.err
 
+# 本地安全扫描工具产物（非项目文件）
+.security/
+
 # 本地回归实验目录 / 数据库 / 界面截图暂存
 .qa/
 .tdlab/
@@ -40,8 +43,8 @@ sublink-config.json
 # 更名前的同类导出：文件仍在老用户的机器上，继续忽略，避免被误提交
 tempdirector-config.json
 tempdirector-config-*.json
-# 带日期后缀的同类导出（1029 / 1103 等）与临时调研产物：都是本机私有，不入库
-sublink-config-*.json
+# 带日期 / 编号后缀的同类导出（1029 / config0 等）与临时调研产物：都是本机私有，不入库
+sublink-config*.json
 _research/
 
 # 本地临时实验目录
