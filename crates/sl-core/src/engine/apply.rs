@@ -307,6 +307,30 @@ pub fn apply_rule(
         return Ok(outcome(rule, action, what.into(), Some(src_stats), started, true));
     }
 
+    // 记录源目录的原始 DACL（只对**需要提权的规则**做：它们的目标目录在开机重建时
+    // 往往由另一身份建出来，继承到的权限不一定覆盖源目录原有的 ACE，重建时要回灌这份）。
+    //
+    // 导出必须发生在**搬运之前**：同卷重命名会把源目录连同安全描述符一起换走，
+    // 搬完再导出拿到的是别的东西（甚至已经是链接条目）。
+    // 导出失败不阻断本次应用（链接照建），但要留痕 —— 否则重建时权限悄悄退化没人知道。
+    let mut captured_acl: Option<String> = None;
+    if crate::safety::requires_elevation(&r.source) {
+        match crate::acl::export_sddl(&r.source) {
+            Ok(sddl) => captured_acl = Some(sddl),
+            Err(e) => {
+                store.log_event(
+                    Some(rule.id),
+                    "warn",
+                    "acl_capture_failed",
+                    &tf("acl.capture_failed", &[
+                        ("path", &r.source.display().to_string()),
+                        ("err", &e.to_string()),
+                    ]),
+                )?;
+            }
+        }
+    }
+
     // ---- 正式执行（带流水与回滚）----
     let op = store.op_begin(
         Some(rule.id),
@@ -412,6 +436,10 @@ pub fn apply_rule(
 
     store.op_finish(op, "done", Some(files), Some(bytes), None)?;
     store.set_rule_applied(rule.id, files, bytes)?;
+    // 搬运成功后才落库：中途回滚的规则不该留下"看起来已采集过"的 DACL 模板。
+    if let Some(sddl) = captured_acl {
+        store.set_rule_acl(rule.id, Some(&sddl))?;
+    }
     store.log_event(
         Some(rule.id),
         "info",

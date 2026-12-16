@@ -192,6 +192,10 @@ pub fn restore_rule(
         None,
     )?;
     store.set_rule_state(rule.id, "plain_dir", None)?;
+    // 源路径现在是真实目录（内容从 RAM 盘搬回，带着目标目录走过的权限），
+    // 采集时的那份 DACL 模板已不再描述它 —— 留着会让下次开机重建把过期权限贴到新目标上。
+    // 下次 apply 会重新采集。
+    store.set_rule_acl(rule.id, None)?;
     store.log_event(
         Some(rule.id),
         "info",

@@ -92,6 +92,11 @@ fn apply_then_status_then_restore() {
     let out = apply_rule(&env.store, &rule, &ApplyOptions::default(), &mut noop).unwrap();
     assert_eq!(out.action, "moved_and_linked");
     assert_eq!(out.stats.unwrap().files, 2);
+    // 普通（不需要提权）的规则不采集 DACL 模板：目标目录继承 RAM 盘根即可
+    assert!(
+        env.store.get_rule(env.rule_id).unwrap().acl_sddl.is_none(),
+        "普通路径的规则不应写入 acl_sddl"
+    );
 
     let st = rule_status(&env.store, &rule).unwrap();
     assert_eq!(st.badge, "✅");
@@ -204,6 +209,96 @@ fn apply_regrants_after_same_volume_rename() {
     fs::write(env.target.join("after-apply.bin"), b"ok").unwrap();
 
     let _ = fs::remove_dir_all(&env.base);
+}
+
+/// **需要提权的规则：apply 必须把源目录的原始 DACL 存进 `acl_sddl`，restore 后清空。**
+///
+/// 两个容易写错的地方都在这一条里卡住：
+/// * 导出时机 —— 源与目标同在 C: 卷，搬运走同卷重命名快路径（源目录连同安全描述符
+///   一起被换到目标位置）。把导出挪到搬运之后，存下的就不再是源目录那份 DACL；
+/// * 作用范围 —— 只对受保护源路径采集。普通路径的规则不该背上这份模板
+///   （见 `apply_then_status_then_restore` 里的 `acl_sddl.is_none()` 断言）。
+///
+/// 源选在 `C:\ProgramData\...`：提权判定纯看路径前缀，而 ProgramData 默认允许普通用户
+/// 新建子目录（CREATOR OWNER 完全控制）。受限环境下建不出来就跳过，不把环境差异当失败。
+#[test]
+fn apply_captures_source_acl_for_protected_rules_and_restore_clears_it() {
+    let tag = format!("sublink_engine_acl_{}", std::process::id());
+    let base = PathBuf::from(r"C:\ProgramData").join(&tag);
+    let source = base.join("cache");
+    let ram = std::env::temp_dir().join(format!("sl_engine_acl_ram_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let _ = fs::remove_dir_all(&ram);
+    if fs::create_dir_all(&source).is_err() {
+        eprintln!("skip: 无法在 C:\\ProgramData 下创建测试目录");
+        return;
+    }
+    fs::create_dir_all(source.join("sub")).unwrap();
+    fs::write(source.join("a.txt"), b"aaa").unwrap();
+    fs::create_dir_all(&ram).unwrap();
+
+    let store = Store::open_in_memory().unwrap();
+    let root_id = store
+        .insert_root("RAM", &ram.to_string_lossy(), true, 90000)
+        .unwrap();
+    let rule_id = store
+        .insert_rule(&NewRule {
+            name: "受保护缓存".into(),
+            category: "dev".into(),
+            source_template: source.to_string_lossy().into_owned(),
+            target_root_id: root_id,
+            target_subpath: "dev\\protected-cache".into(),
+            link_type: "junction".into(),
+            redirect_mode: "link".into(),
+            env_vars: Vec::new(),
+            env_scope: "user".into(),
+            want_enabled: true,
+            rebuild_on_boot: true,
+            notes: None,
+            excludes: Vec::new(),
+            auto_clean_policy: String::new(),
+            auto_clean_limit_bytes: 0,
+        })
+        .unwrap();
+    let target = ram.join("dev").join("protected-cache");
+
+    // 给源目录一份可辨认的 DACL（与默认继承明显不同）
+    let sid = crate::acl::current_user_sid().unwrap();
+    let original = format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})");
+    crate::acl::apply_sddl(&source, &original).unwrap();
+    let expected = crate::acl::export_sddl(&source).unwrap();
+
+    let rule = store.get_rule(rule_id).unwrap();
+    assert!(rule.acl_sddl.is_none(), "前置条件：应用前没有采集过");
+    assert!(
+        rule_requires_elevation(&store, &rule),
+        "前置条件：ProgramData 下的源属于需要提权的规则"
+    );
+
+    // 同卷（C:）应用 → 走重命名快路径，导出必须在搬运前完成
+    let out = apply_rule(&store, &rule, &ApplyOptions::default(), &mut noop).unwrap();
+    assert_eq!(out.action, "moved_and_linked");
+    assert_eq!(fs::read(source.join("a.txt")).unwrap(), b"aaa");
+
+    let after = store.get_rule(rule_id).unwrap();
+    assert_eq!(
+        after.acl_sddl.as_deref(),
+        Some(expected.as_str()),
+        "必须存下搬运前的源目录 DACL（搬运后再导出的就已经不是它了）"
+    );
+    assert!(target.is_dir(), "内容应落在目标目录");
+
+    // 恢复：真实目录回来了，那份模板不再描述当前源目录 → 必须清空
+    let back = restore_rule(&store, &after, &ApplyOptions::default(), &mut noop).unwrap();
+    assert_eq!(back.action, "restored");
+    assert!(
+        store.get_rule(rule_id).unwrap().acl_sddl.is_none(),
+        "restore 后应清空 DACL 模板，避免下次重建把过期权限贴上去"
+    );
+    assert_eq!(fs::read(source.join("a.txt")).unwrap(), b"aaa");
+
+    let _ = fs::remove_dir_all(&base);
+    let _ = fs::remove_dir_all(&ram);
 }
 
 #[test]

@@ -319,7 +319,18 @@ Windows 服务(SYSTEM) ──WTS_SESSION_LOGON──▶ 取用户令牌 ──�
 |---|---|
 | 以用户身份重建 | 目录继承父目录 ACL，天然正确 |
 | 提权身份重建（属主变成 Administrators） | `grant_full_control`：给**对应使用者**（当前令牌的 SID）补一条"完全控制"ACE，带 `OI\|CI` 继承 |
-| 确实需要提权的规则 | `acl_sddl` 回灌源目录的原始 DACL（`export_sddl` / `apply_sddl`，**待做**：在 `apply` 成功后自动导出源目录 DACL 存入规则） |
+| 确实需要提权的规则 | `acl_sddl` 回灌源目录的原始 DACL：`apply` 在**搬运前**用 `export_sddl` 采集并存进规则，开机重建建目录后用 `apply_sddl` 贴回；`restore` 成功、或改源路径后清空 |
+
+**`acl_sddl` 的采集时机与作用范围**（不是"随时可导"）：
+
+* 只对 `safety::requires_elevation` 为真的源路径采集 —— 普通规则的目录由使用者身份重建，
+  继承 RAM 盘根的 ACL 就是对的；给它们也贴模板反而会把继承来的 ACE 冲掉。
+* 导出必须排在搬运**之前**：同卷重命名的快路径把源目录连同安全描述符一起换走，
+  搬完再导出拿到的已经不是源目录那份 DACL。
+* 搬运成功后才落库（回滚的规则不留模板）。
+* `restore` 成功后清空（真实目录回来了，内容是从 RAM 盘搬回的，模板已过期）；
+  `update_rule` 改了源路径也清空，只改其它字段则保留（界面每次保存都提交整张表单）。
+* 导出失败不阻断应用（链接照建），落 `warn` 事件 `acl_capture_failed` 留痕。
 
 两条约束：
 

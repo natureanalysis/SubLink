@@ -327,7 +327,7 @@ impl Store {
                     redirect_mode=?9, env_vars=?10, env_scope=?11,
                     want_enabled=?12, rebuild_on_boot=?13, notes=?14, excludes=?15,
                     auto_clean_policy=?16, auto_clean_limit_bytes=?17,
-                    needs_elevation=?18,
+                    needs_elevation=?18, acl_sddl=?19,
                      updated_at=datetime('now')
              WHERE id=?1",
             params![
@@ -350,6 +350,9 @@ impl Store {
                 nr.auto_clean_limit_bytes,
                 // 重定向方式或作用域改了之后，提权需求也要跟着重算。
                 needs_elev,
+                // DACL 模板是**派生数据**（apply 时从源目录采集）：源路径换了就等于
+                // 它描述的是另一个目录，必须清掉等下次 apply 重新采集；只改其它字段时原样保留。
+                if old.source_norm == norm { old.acl_sddl.clone() } else { None },
             ],
         )?;
         if n == 0 {
@@ -590,6 +593,19 @@ impl Store {
                     updated_at=datetime('now')
              WHERE id=?1",
             params![id, rebuild_on_boot, link_type, acl_sddl],
+        )?;
+        Ok(())
+    }
+
+    /// 写入重建用的 DACL 模板（SDDL）。`None` 表示清空。
+    ///
+    /// 这是**派生数据**：`apply` 搬运前从源目录采集、`restore` 后清空、
+    /// 改源路径时在 [`Store::update_rule`] 里清空。它不属于用户编辑字段，
+    /// 所以不记撤销，也不动 `updated_at`（那个时间戳表示"用户改过规则配置"）。
+    pub fn set_rule_acl(&self, id: i64, acl_sddl: Option<&str>) -> SlResult<()> {
+        self.conn().execute(
+            "UPDATE rules SET acl_sddl=?2 WHERE id=?1",
+            params![id, acl_sddl],
         )?;
         Ok(())
     }
@@ -875,6 +891,35 @@ mod tests {
         // 默认不启用
         let id2 = s.insert_rule(&new_rule("N", r"C:\Temp\N", "n")).unwrap();
         assert_eq!(s.get_rule(id2).unwrap().auto_clean_limit_bytes, 0);
+    }
+
+    #[test]
+    fn acl_sddl_is_kept_on_unrelated_edits_and_cleared_when_source_changes() {
+        let s = mk_store();
+        let id = s.insert_rule(&new_rule("A", r"C:\Temp\A", "a")).unwrap();
+        s.set_rule_acl(id, Some("D:P(A;OICI;FA;;;SY)")).unwrap();
+        assert_eq!(
+            s.get_rule(id).unwrap().acl_sddl.as_deref(),
+            Some("D:P(A;OICI;FA;;;SY)")
+        );
+
+        // 只改名字：模板描述的仍是同一个源目录 → 保留（不能因为界面保存一次表单就丢掉）
+        let renamed = new_rule("A2", r"C:\Temp\A", "a");
+        s.update_rule(id, &renamed).unwrap();
+        assert_eq!(
+            s.get_rule(id).unwrap().acl_sddl.as_deref(),
+            Some("D:P(A;OICI;FA;;;SY)")
+        );
+
+        // 改源路径：模板描述的是旧目录 → 清空，等下次 apply 重新采集
+        let moved = new_rule("A2", r"C:\Temp\A-new", "a");
+        s.update_rule(id, &moved).unwrap();
+        assert!(s.get_rule(id).unwrap().acl_sddl.is_none());
+
+        // 显式清空（restore 走这里）
+        s.set_rule_acl(id, Some("D:P(A;OICI;FA;;;SY)")).unwrap();
+        s.set_rule_acl(id, None).unwrap();
+        assert!(s.get_rule(id).unwrap().acl_sddl.is_none());
     }
 
     #[test]
